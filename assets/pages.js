@@ -63,6 +63,17 @@
 
   function isNum(v) { return typeof v === "number" && isFinite(v); }
 
+  /* Appointment rate shown on cards, tables and status checks: appts set of contacted
+     leads. Stores whose CRM reports no contacts at all (Reynolds Focus: contacted is
+     null) use appts set of internet good leads instead, per Scott (2026-11-30). */
+  function apptByLeads(m) { return !!m && !isNum(m.apptSetOfContactedPct) && m.contacted == null && isNum(m.apptSetPct); }
+  function apptRate(m) {
+    if (!m) return null;
+    if (isNum(m.apptSetOfContactedPct)) return m.apptSetOfContactedPct;
+    return apptByLeads(m) ? m.apptSetPct : null;
+  }
+  function apptRateLabel(m) { return apptByLeads(m) ? "Appts set of internet leads %" : "Appts set of contacted %"; }
+
   /* Everything displays as a whole number (client's call). Split deals make some
      counts fractional (7.5 units) — the display rounds, and the exact value is
      preserved in the hover title wherever it differs. */
@@ -523,7 +534,7 @@
     var noTotal = "No store total row in the reports for " + rangeLabel(range) + ".";
 
     var engagement = net ? net.contactPct : null;
-    var apptSet = net ? net.apptSetOfContactedPct : null;
+    var apptSet = apptRate(net);
     var closing = net ? c.rate(net.sold, net.goodLeads) : null;
 
     // Order per the client: closing rate before Solds. Subs are uppercase via
@@ -701,7 +712,7 @@
     var href = storeHref(s.id);
     var net = sm.internet || null;
     var eng = net ? net.contactPct : null;
-    var ap = net ? net.apptSetOfContactedPct : null;
+    var ap = apptRate(net);
     var closing = net ? c.rate(net.sold, net.goodLeads) : null;
     var noNet = "No internet lead rows for " + rangeLabel(range);
 
@@ -731,7 +742,7 @@
     var rows = [
       { l: "Leads", v: net ? num(net.goodLeads, noNet) : na(noNet), cls: "none", t: "Good internet leads" },
       { l: "Engaged", v: net ? pct(eng, noNet) : na(noNet), cls: colorFor(eng, engagementTarget()), t: "Engagement %" },
-      { l: "Appts", v: net ? pct(ap, noNet) : na(noNet), cls: colorFor(ap, apptTarget()), t: "Appts set of contacted %" },
+      { l: "Appts", v: net ? pct(ap, noNet) : na(noNet), cls: colorFor(ap, apptTarget()), t: apptRateLabel(net) },
       { l: "Closing", v: net ? pct(closing, noNet) : na(noNet), cls: colorFor(closing, closingTarget()), t: "Internet closing %" },
       { l: "Inet Sold", v: net ? num(net.sold, noNet) : na(noNet), cls: "none", t: "Sold from internet leads" },
       { l: "Total Sold", v: num(sm.total ? sm.total.sold : null, "No store total row for " + rangeLabel(range)) + soldDelta, cls: "none", t: "Total sold, all lead sources" }
@@ -766,7 +777,7 @@
     var eng = net ? net.contactPct : null;
     if (isNum(eng)) checks.push({ ok: eng >= engagementTarget(),
       label: "Engagement " + fmtPct(eng) + " vs goal " + fmtPct(engagementTarget(), 0) });
-    var ap = net ? net.apptSetOfContactedPct : null;
+    var ap = apptRate(net);
     if (isNum(ap)) checks.push({ ok: ap >= apptTarget(),
       label: "Appts set " + fmtPct(ap) + " vs goal " + fmtPct(apptTarget(), 0) });
     if (prior && prior.total && sm.total && isNum(sm.total.sold) && isNum(prior.total.sold)) {
@@ -837,7 +848,7 @@
     var total = all.total || null;
     var noNet = "No internet lead rows in the reports for " + rangeLabel(range) + ".";
     var eng = net ? net.contactPct : null;
-    var ap = net ? net.apptSetOfContactedPct : null;
+    var ap = apptRate(net);
     var closing = net ? c.rate(net.sold, net.goodLeads) : null;
     var soldDelta = "";
     if (prior && prior.hasData && total && prior.total) {
@@ -967,7 +978,7 @@
         var net = sm.internet || null;
         var noNet = "No internet lead rows for " + rangeLabel(range);
         var eng = net ? net.contactPct : null;
-        var ap = net ? net.apptSetOfContactedPct : null;
+        var ap = apptRate(net);
         var closing = net ? c.rate(net.sold, net.goodLeads) : null;
 
         return "<tr" + linkAttrs + ">" + nameCell +
@@ -1826,7 +1837,7 @@
             '<td class="name depth-1">' + esc(inv.inventoryType) + "</td>" +
             td(num(m.goodLeads, "Not reported")) +
             td(pct(m.contactPct, "Not reported")) +
-            td(pct(m.apptSetOfContactedPct, "Not reported")) +
+            td(pct(apptRate(m), "Not reported"), "", apptRateLabel(m)) +
             td(pct(iShown, "Needs appts set and shown")) +
             td(na("Outbound activity is reported per salesperson, not per inventory type")) +
             td(na("Outbound activity is reported per salesperson, not per inventory type")) +
@@ -1999,14 +2010,15 @@
     { key: "internetSold", label: "Internet Sold", pct: false },
     { key: "internetLeads", label: "Good Internet Leads", pct: false },
     { key: "engagementPct", label: "Engagement %", pct: true, goal: engagementTarget, num: "contacted", den: "internetLeads", subLabel: "contacted" },
-    { key: "apptSetPct", label: "Appts Set %", pct: true, goal: apptTarget, num: "apptsSet", den: "contacted", subLabel: "appts of contacted" },
+    { key: "apptSetPct", label: "Appts Set %", pct: true, goal: apptTarget, num: "apptsSet", den: "apptBase", subLabel: "appts of contacted", subLabelKey: "apptBaseLabel" },
     { key: "closingPct", label: "Internet Closing %", pct: true, goal: closingTarget, num: "internetSold", den: "internetLeads", subLabel: "sold of leads" }
   ];
   /* trendSeries row -> chart point; % metrics carry their counts for the tooltip */
   function trendPoint(row, metric) {
     var sub = "";
     if (metric.num && isNum(row[metric.num]) && isNum(row[metric.den])) {
-      sub = fmtN(row[metric.num]) + " / " + fmtN(row[metric.den]) + " " + metric.subLabel;
+      sub = fmtN(row[metric.num]) + " / " + fmtN(row[metric.den]) + " " +
+        ((metric.subLabelKey && row[metric.subLabelKey]) || metric.subLabel);
     }
     return { d: row.date, v: row[metric.key], sub: sub };
   }

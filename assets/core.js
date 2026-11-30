@@ -1916,7 +1916,10 @@
         contacted: numOrNull(b.contacted) !== null ? b.contacted : null,
         apptsSet: b.apptsSet || 0,
         engagementPct: numOrNull(b.contacted) !== null ? rate(b.contacted, b.internetLeads) : null,
-        apptSetPct: numOrNull(b.contacted) !== null ? rate(b.apptsSet, b.contacted) : null,
+        // no contacts reported (Focus): appts set of internet leads instead, per Scott
+        apptSetPct: numOrNull(b.contacted) !== null ? rate(b.apptsSet, b.contacted) : rate(b.apptsSet, b.internetLeads),
+        apptBase: numOrNull(b.contacted) !== null ? b.contacted : (b.internetLeads || 0),
+        apptBaseLabel: numOrNull(b.contacted) !== null ? "appts of contacted" : "appts of internet leads",
         closingPct: rate(b.internetSold, b.internetLeads)
       });
     }
