@@ -267,13 +267,25 @@ def read_filters(wb):
     return out
 
 
+# Same measure, other wording: some stores' VinSolutions KPI reports say "Scheduled" where
+# the rest say "Set" (Lindsay Acura/Honda/Buick GMC, Nov 2026), which read as 0% appts.
+COLUMN_ALIASES = {
+    "Appts Scheduled of Contacted %": "Appts Set of Contacted %",
+    "Appts Scheduled %": "Appts Set %",
+}
+
+
 def read_report(wb):
     rows = [r for r in wb["Report"].iter_rows(values_only=True)
             if any(v is not None and str(v).strip() != "" for v in r)]
     if not rows:
         return [], {}
     header = [re.sub(r"\s+", " ", str(h)).strip() if h is not None else "" for h in rows[0]]
-    return rows[1:], {h: i for i, h in enumerate(header) if h}
+    idx = {h: i for i, h in enumerate(header) if h}
+    for alias, name in COLUMN_ALIASES.items():
+        if alias in idx and name not in idx:
+            idx[name] = idx[alias]
+    return rows[1:], idx
 
 
 def metrics_from(row, idx):
