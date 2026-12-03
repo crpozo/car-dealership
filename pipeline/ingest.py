@@ -238,6 +238,8 @@ def discover(src_dirs, log):
             tekion.append(path)       # Tekion: exported by the crm-bots Tekion bot
         elif low.endswith(".csv"):
             other_csvs.append(path)   # sniffed later — Covideo names everything report.csv
+        elif low.endswith(".pdf") and "salesperson stats" in base.lower():
+            momentum.append(path)     # Momentum schedule saved as PDF: reported, not parsed
         elif low.endswith(".pdf"):
             pdfs.append(path)         # DriveCentric KPI Comparison Reports
 
@@ -1124,6 +1126,12 @@ def parse_momentum_files(paths):
         by_day[run][digest].add(store)
     out = []
     for path in sorted(paths):
+        if path.lower().endswith(".pdf"):
+            # Dec 2026: Hyundai, Acura and MB/Porsche scheduled their per-store report as PDF,
+            # with other columns (no internet split). Only the CSV export carries what we need.
+            out.append((path, "Momentum: PDF export, schedule the per-store Salesperson Stats as CSV "
+                              "with the same columns as Lehigh Valley Honda's"))
+            continue
         run_digest = ident.get(path)
         if run_digest and len(by_day[run_digest[0]][run_digest[1]]) > 1:
             out.append((path, "Momentum: identical report sent by %d stores, schedules point at the same saved report"
