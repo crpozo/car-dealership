@@ -238,6 +238,8 @@ def discover(src_dirs, log):
             csvs.append(path)
         elif low.endswith(".csv") and "salesperson stats" in base.lower():
             momentum.append(path)     # Momentum (Vinart Group) daily MTD salesperson CSVs
+        elif low.endswith(".csv") and "executive snapshot" in base.lower():
+            momentum.append(path)     # Momentum Executive Snapshot: the store's KPIs by lead type
         elif low.endswith(".csv") and FOCUS_NAME.match(base):
             focus.append(path)        # Reynolds Focus: written by the crm-bots Focus bot
         elif low.endswith(".csv") and TEKION_NAME.match(base):
@@ -1106,11 +1108,75 @@ def momentum_identity(path):
     return store, "combined" in m.group("name").lower(), run
 
 
+# Momentum "Executive Snapshot" (MTD / Last Month): the store's KPI report. One row
+# per lead type, each measure split Total / New / Used. "Prospects Created" on the
+# Internet row is the store's internet leads. Lead types are renamed to the fixed
+# Internet / Phone / Walk-in rows; the rest stay inside the store total only.
+MOMENTUM_LEAD_TYPES = {"Internet": "Internet", "Showroom": "Walk-in", "Inbound": "Phone"}
+MOMENTUM_EXEC_COLS = {"Lead Type", "Total Prospects Created", "Total Appts Created", "Total Shows", "Total Sold"}
+
+
+def is_momentum_exec(path):
+    return "executive snapshot" in os.path.basename(path).lower()
+
+
+def parse_momentum_exec(path):
+    """-> [kpi snapshot] for one Momentum Executive Snapshot CSV."""
+    store, _, run = momentum_identity(path)
+    with open(path, newline="", encoding="utf-8-sig") as fh:
+        rows = [r for r in csv.DictReader(fh) if (r.get("Lead Type") or "").strip()]
+    if not rows:
+        raise ValueError("Momentum: Executive Snapshot arrived empty")
+    cols = set(rows[0].keys())
+    if not MOMENTUM_EXEC_COLS <= cols:
+        raise ValueError("Momentum: Executive Snapshot is missing columns %s" % sorted(MOMENTUM_EXEC_COLS - cols)[:5])
+
+    def n(row, key):
+        v = (row.get(key) or "").strip().replace(",", "")
+        try:
+            return int(round(float(v))) if v else 0
+        except ValueError:
+            return 0
+
+    def bag(row, scope):
+        # the header says "Used Prospect Created" (singular) for that one column
+        leads = n(row, "%s Prospects Created" % scope) or n(row, "%s Prospect Created" % scope)
+        return {"goodLeads": leads, "sold": n(row, "%s Sold" % scope),
+                "apptsShown": n(row, "%s Shows" % scope), "apptsSet": n(row, "%s Appts Created" % scope),
+                "contacted": None, "contactPct": None, "apptSetOfContactedPct": None, "apptSetPct": None}
+
+    by_lt = []
+    for row in rows:
+        name = row["Lead Type"].strip()
+        if name.lower().startswith("total"):
+            continue
+        by_lt.append({"leadType": MOMENTUM_LEAD_TYPES.get(name, name), "metrics": bag(row, "Total"),
+                      "byInventory": [{"inventoryType": lab, "key": lab.lower(), "metrics": bag(row, lab), "byMake": []}
+                                      for lab in ("New", "Used")]})
+    total = {k: sum(x["metrics"][k] for x in by_lt) for k in ("goodLeads", "sold", "apptsShown", "apptsSet")}
+    total.update(contacted=None, contactPct=None, apptSetOfContactedPct=None, apptSetPct=None)
+
+    if "last month" in os.path.basename(path).lower():
+        end = run.replace(day=1) - timedelta(days=1)
+        begin, period, rng = end.replace(day=1), "prior", "Last Month"
+    else:
+        begin, end, period, rng = run.replace(day=1), run, "current", "Month to Date"
+    return [{
+        "storeId": slug(store), "storeName": store, "dealers": [store],
+        "kind": "kpi", "period": period, "dateRange": rng,
+        "begin": begin.isoformat(), "end": end.isoformat(), "runDate": run.isoformat(),
+        "source": os.path.basename(path), "crm": "Momentum",
+        "rowCount": len(by_lt), "total": total, "byLeadType": by_lt,
+    }]
+
+
 def parse_momentum(path):
     """-> [kpi snapshot, sales snapshot] for one Momentum salesperson-stats CSV.
     The report is cumulative month-to-date and run daily; the run date is the
     epoch-ms suffix Momentum puts in the file name."""
     store, combined, run = momentum_identity(path)
+    if is_momentum_exec(path):
+        return parse_momentum_exec(path)
     if combined:
         raise ValueError("Momentum: combined report covers several stores, use the per-store schedule")
     if path.lower().endswith(".pdf"):
@@ -1209,7 +1275,13 @@ def parse_momentum_files(paths):
             out.append((path, parse_momentum(path)))
         except Exception as exc:  # noqa: BLE001
             out.append((path, str(exc)))
-    return out
+    # The Executive Snapshot is the KPI report. Where a store has one, the KPI totals
+    # derived from its Salesperson Stats step aside (that file keeps feeding the reps).
+    with_exec = {snap["storeId"] for path, res in out if is_momentum_exec(path) and not isinstance(res, str)
+                 for snap in res}
+    return [(path, res if isinstance(res, str) or is_momentum_exec(path)
+             else [x for x in res if not (x["kind"] == "kpi" and x["storeId"] in with_exec)])
+            for path, res in out]
 
 
 # --------------------------------------------------------------------------- #
