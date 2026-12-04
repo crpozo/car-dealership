@@ -38,7 +38,13 @@ CACHE = os.path.join(HERE, ".cache")
 # joined the daily schedule on Jul 28 2026 along with nine other rooftops, so it is
 # back in. Excluded stores are always reported at the end of a run, never dropped
 # silently.
-EXCLUDE_STORES = {"777-nissan"}  # dropped at the client's request, 2026-08-28
+EXCLUDE_STORES = {
+    "777-nissan",                    # dropped at the client's request, 2026-08-28
+    # Truck Ranch (five Tekion sites), removed from the dashboard 2026-12-04.
+    # Delete these five lines to bring them back: the files stay on the runner.
+    "truck-ranch-american-fork", "truck-ranch-frederick", "truck-ranch-hq-west-jordan",
+    "truck-ranch-logan", "truck-ranch-twin-falls",
+}
 
 # Dealer groups, matched against the store name. A group only surfaces in the UI
 # when at least two of its stores actually have data, so listing future clients
