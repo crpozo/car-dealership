@@ -239,7 +239,7 @@ def discover(src_dirs, log):
         elif low.endswith(".csv"):
             other_csvs.append(path)   # sniffed later — Covideo names everything report.csv
         elif low.endswith(".pdf") and "salesperson stats" in base.lower():
-            momentum.append(path)     # Momentum schedule saved as PDF: reported, not parsed
+            momentum.append(path)     # Momentum per-store schedule saved as PDF (Hyundai, Acura, MB/Porsche)
         elif low.endswith(".pdf"):
             pdfs.append(path)         # DriveCentric KPI Comparison Reports
 
@@ -1017,7 +1017,42 @@ MOMENTUM_STORES = {
     "lehigh valley acura": "Lehigh Valley Acura",
     "mb porsche of lehigh valley": "MB Porsche of Lehigh Valley",
 }
-MOMENTUM_NAME = re.compile(r"^[0-9a-f]{15,16}-\[(?P<dom>[a-z0-9. -]+)\] (?P<name>.*)_(?P<ms>\d{13})\.csv$", re.IGNORECASE)
+MOMENTUM_NAME = re.compile(r"^[0-9a-f]{15,16}-\[(?P<dom>[a-z0-9. -]+)\] (?P<name>.*)_(?P<ms>\d{13})\.(?:csv|pdf)$", re.IGNORECASE)
+# Since Dec 2026 Hyundai, Acura and MB/Porsche send the per-store "1* Salesperson Stats MTD"
+# as a PDF: the same 21-column table as Honda's CSV, rotated, with wrapped header words
+# ("Prospec ts Created") and one-decimal numbers read back-to-front ("10 ." is 1.0).
+MOMENTUM_PDF_COLS = {
+    "store": "Store", "team": "Team", "name": "Name", "prospectscreated": "Prospects",
+    "openprospects": "Open Prospects", "outboundcalls": "Outbound Calls",
+    "outboundemails": "Outbound Emails", "outboundtexts": "Outbound Texts",
+    "outboundvideos": "Outbound Videos", "apptscreated": "Appts Created", "showappts": "Show Appts",
+    "apptssold": "Appts Sold", "totalsales": "Total Sales", "ordered": "Ordered",
+    "internetprospects": "Internet Prospects", "internetsales": "Internet Sales",
+}
+
+
+def momentum_pdf_rows(path):
+    """The PDF export's table as CSV-like dicts (header repeated on every page)."""
+    import fitz
+    rows, header = [], None
+    with fitz.open(path) as doc:
+        for page in doc:
+            for table in page.find_tables().tables:
+                for cells in table.extract():
+                    cells = [re.sub(r"\s+", " ", c or "").strip() for c in cells]
+                    if cells and cells[0].lower() == "store":
+                        header = [MOMENTUM_PDF_COLS.get(re.sub(r"[^a-z]", "", c.lower()), c) for c in cells]
+                        continue
+                    if header is None:
+                        continue
+                    fixed = []
+                    for c in cells:
+                        m = re.fullmatch(r"(\d+) \.", c)
+                        fixed.append("%s.%s" % (m.group(1)[:-1] or "0", m.group(1)[-1]) if m else c)
+                    rows.append(dict(zip(header, fixed)))
+    if header is None:
+        raise ValueError("Momentum PDF: no table with a Store header")
+    return rows
 MOMENTUM_COLS = {"Name", "Prospects", "Internet Prospects", "Internet Sales", "Total Sales",
                  "Outbound Calls", "Outbound Emails", "Outbound Texts", "Outbound Videos",
                  "Appts Created", "Show Appts"}
@@ -1043,8 +1078,11 @@ def parse_momentum(path):
     store, combined, run = momentum_identity(path)
     if combined:
         raise ValueError("Momentum: combined report covers several stores, use the per-store schedule")
-    with open(path, newline="", encoding="utf-8-sig") as fh:
-        rows = list(csv.DictReader(fh))
+    if path.lower().endswith(".pdf"):
+        rows = momentum_pdf_rows(path)
+    else:
+        with open(path, newline="", encoding="utf-8-sig") as fh:
+            rows = list(csv.DictReader(fh))
     cols = set(rows[0].keys()) if rows else set()
     if not MOMENTUM_COLS <= cols:
         raise ValueError("Momentum: unexpected columns %s" % sorted(cols - MOMENTUM_COLS)[:5])
@@ -1126,12 +1164,6 @@ def parse_momentum_files(paths):
         by_day[run][digest].add(store)
     out = []
     for path in sorted(paths):
-        if path.lower().endswith(".pdf"):
-            # Dec 2026: Hyundai, Acura and MB/Porsche scheduled their per-store report as PDF,
-            # with other columns (no internet split). Only the CSV export carries what we need.
-            out.append((path, "Momentum: PDF export, schedule the per-store Salesperson Stats as CSV "
-                              "with the same columns as Lehigh Valley Honda's"))
-            continue
         run_digest = ident.get(path)
         if run_digest and len(by_day[run_digest[0]][run_digest[1]]) > 1:
             out.append((path, "Momentum: identical report sent by %d stores, schedules point at the same saved report"
