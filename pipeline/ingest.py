@@ -1256,15 +1256,16 @@ REP_SUM_FIELDS = ("goodLeads", "sold", "apptsScheduled", "apptsShown", "calls", 
 
 def combine_shared_teams(snaps):
     for store_ids, prefix in MOMENTUM_SHARED_TEAMS:
-        by_run = defaultdict(dict)                      # run date -> storeId -> sales snapshot
+        by_run = defaultdict(lambda: defaultdict(list))  # run date -> storeId -> sales snapshots
         for snap in snaps:
             if snap["kind"] == "sales" and snap["storeId"] in store_ids:
-                by_run[snap["runDate"]][snap["storeId"]] = snap
+                by_run[snap["runDate"]][snap["storeId"]].append(snap)
         for run, per_store in by_run.items():
             if len(per_store) < len(store_ids):
                 continue                                # one store's report missing that day: leave as sent
             merged = {}
-            for snap in per_store.values():
+            for sent in per_store.values():             # a store can send the report twice a day:
+                snap = max(sent, key=lambda x: x["source"])   # count it once, apply to every copy
                 for rep in snap["reps"]:
                     if not (rep.get("group") or "").lower().startswith(prefix):
                         continue
@@ -1272,7 +1273,7 @@ def combine_shared_teams(snaps):
                     for k in REP_SUM_FIELDS:
                         m[k] += rep.get(k) or 0
                     m["videos"] = max(m["videos"], rep.get("videos") or 0)
-            for snap in per_store.values():
+            for snap in (x for sent in per_store.values() for x in sent):
                 for rep in snap["reps"]:
                     m = merged.get(rep["name"].strip().lower())
                     if m and (rep.get("group") or "").lower().startswith(prefix):
