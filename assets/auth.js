@@ -154,7 +154,7 @@
           var meta = parts[0];
           var data = {};
           for (var k in meta) if (k !== "storeFiles") data[k] = meta[k];
-          data.stores = (meta.stores || []).filter(function (s) { return allowed[s.id]; });
+          data.stores = (meta.stores || []).filter(function (s) { return allowed[s.id] || (s.parent && allowed[s.parent]); });
           data.groups = (meta.groups || []).map(function (g) {
             return { id: g.id, name: g.name, storeIds: (g.storeIds || []).filter(function (id) { return allowed[id]; }) };
           }).filter(function (g) { return g.storeIds.length; });
@@ -166,6 +166,7 @@
             data.repGoals = data.repGoals.concat(sf.repGoals || []);
             data.sources = data.sources.concat(sf.sources || []);
             if (sf.coverage) data.coverage[sf.storeId] = sf.coverage;
+            for (var ck in (sf.childCoverage || {})) data.coverage[ck] = sf.childCoverage[ck];
           });
           if (!grant.admin) delete data.runs;   // the Logs page is for admins
           global.DASH_DATA = data;

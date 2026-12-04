@@ -1748,7 +1748,9 @@
 
   function stores() {
     return state.stores.map(function (s) {
-      return { id: s.id, name: s.name, crm: s.crm, tools: s.tools, location: s.location, group: s.group || null };
+      return { id: s.id, name: s.name, crm: s.crm, tools: s.tools, location: s.location, group: s.group || null,
+               parent: (s.raw && s.raw.parent) || null, segment: (s.raw && s.raw.segment) || null,
+               segments: (s.raw && s.raw.segments) || null };
     });
   }
 

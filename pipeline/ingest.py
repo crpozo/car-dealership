@@ -634,6 +634,10 @@ def parse_matador(path, log):
 # equals the sum of the sections, which parse_dc_pdf asserts per file).
 
 DC_ROW_LABELS = ("This Month", "Previous MTD", "Last Month")
+# Stores whose KPI report is scheduled as one filtered slice per department
+# instead of one store total. Each slice is a child store ("<Store> <Slice>")
+# that the dashboard shows as a tab of the parent, in this order.
+DC_SEGMENTS = {"Bay Ridge Auto Group": ("Mazda", "VW", "Used")}
 # Showroom is DriveCentric's walk-in traffic; mapping it keeps the dashboard's
 # fixed Internet/Phone/Walk-in rows meaningful. The other sources (Campaign,
 # Service, Chat) stay out of the visible rows but inside the store total, the
@@ -900,9 +904,11 @@ def parse_dc_pdf(path):
     # Group) are filtered slices that carry the store's own name: taking one as
     # the store total showed a fraction of the leads, and a different slice each
     # day. Only the unfiltered "KPI Comparison Report" is a store total.
+    # A store listed in DC_SEGMENTS is reported that way on purpose: each slice
+    # becomes its own child store ("Bay Ridge Auto Group VW") shown as a tab.
+    slice_name = None
     if lines and lines[0].endswith("KPI Comparison Report") and lines[0] != "KPI Comparison Report":
-        raise ValueError("Filtered: \"%s\" is a filtered slice, not the store total; schedule the unfiltered KPI Comparison Report"
-                         % lines[0][:60])
+        slice_name = lines[0][:-len("KPI Comparison Report")].strip()
 
     # section labels: the line right before each "Net Leads" header, and this
     # file's column order from the first section's header run
@@ -951,6 +957,13 @@ def parse_dc_pdf(path):
         raise ValueError("unrecognised PDF layout (%d blocks, %d labels)" % (len(blocks), len(labels)))
 
     store_name = labels[0]
+    segment = None
+    if slice_name is not None:
+        segment = next((x for x in DC_SEGMENTS.get(store_name, ()) if x.lower() == slice_name.lower()), None)
+        if segment is None:
+            raise ValueError("Filtered: \"%s\" is a filtered slice, not the store total; schedule the unfiltered KPI Comparison Report"
+                             % lines[0][:60])
+    out_name = store_name + " " + segment if segment else store_name
     per_section = {}          # label -> {rowLabel: vals}
     for bi, (row_label, vals) in enumerate(blocks):
         per_section.setdefault(labels[bi // 3], {})[row_label] = vals
@@ -968,8 +981,8 @@ def parse_dc_pdf(path):
         if check != total["goodLeads"]:
             raise ValueError("section leads %d != total %d (%s)" % (check, total["goodLeads"], row_label))
         return {
-            "storeId": slug(store_name),
-            "storeName": store_name,
+            "storeId": slug(out_name),
+            "storeName": out_name,
             "dealers": [store_name],
             "kind": "kpi",
             "period": period,
@@ -1799,6 +1812,13 @@ def main(argv):
             "location": None,
             "group": gid,
         })
+        for parent_name, segs in DC_SEGMENTS.items():
+            if sid == slug(parent_name):
+                stores[-1]["segments"] = list(segs)
+            for seg in segs:
+                if sid == slug(parent_name + " " + seg):
+                    stores[-1]["parent"] = slug(parent_name)
+                    stores[-1]["segment"] = seg
         if gid:
             groups.setdefault(gid, {"id": gid, "name": gname, "storeIds": []})
             groups[gid]["storeIds"].append(sid)

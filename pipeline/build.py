@@ -88,10 +88,21 @@ def split_by_store(d):
     for s in d.get("stores", []):
         per[s["id"]] = {"storeId": s["id"], "snapshots": [], "matador": [], "covideo": [], "repGoals": [], "sources": [],
                         "coverage": (d.get("coverage") or {}).get(s["id"])}
+    # a child store (one tab of a parent, e.g. "Bay Ridge Auto Group VW") ships
+    # inside its parent's file, so whoever may see the parent sees its tabs; the
+    # child's own file stays empty but exists, because admins are handed its URL
+    parent_of = {s["id"]: s["parent"] for s in d.get("stores", []) if s.get("parent") in per}
+    for child, parent in parent_of.items():
+        cov = per[child].pop("coverage", None)
+        per[child]["coverage"] = None
+        if cov:
+            per[parent].setdefault("childCoverage", {})[child] = cov
     for key in STORE_LISTS:
         for row in d.get(key, []):
             sid = row.get("storeId")
-            if sid in per:
+            if sid in parent_of:
+                per[parent_of[sid]][key].append(row)
+            elif sid in per:
                 per[sid][key].append(row)
             elif sid:                                   # a store with rows but no store record
                 per.setdefault(sid, {"storeId": sid, "snapshots": [], "matador": [], "covideo": [], "repGoals": [], "sources": [], "coverage": None})

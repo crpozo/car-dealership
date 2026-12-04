@@ -170,7 +170,9 @@
     // Inside an owner scope, only that group's rooftops are listed at all.
     var stores = Core.stores().filter(function (s) {
       if (group && group.storeIds.indexOf(s.id) < 0) return false;
+      if (s.parent) return false;           // a tab of its parent, not a store of its own
       try {
+        if (Pages.familyHasData) return Pages.familyHasData(s, range);
         var m = Core.storeMetrics(s.id, range);
         return !!(m && m.hasData);
       } catch (e) { return false; }
@@ -179,7 +181,7 @@
     stores.forEach(function (s) { visible[s.id] = 1; });
 
     function storeLink(s, base) {
-      var on = route.name === "store" && route.id === s.id;
+      var on = route.name === "store" && (route.id === s.id || (Pages.parentIdOf && Pages.parentIdOf(route.id) === s.id));
       var b = Pages.storeStatusFor ? Pages.storeStatusFor(s.id, range).band : "none";
       return '<a href="' + base + encodeURIComponent(s.id) + '" class="side-item side-store' +
         (on ? " on" : "") + '"' + (on ? ' aria-current="page"' : "") + ">" +
@@ -509,7 +511,7 @@
 
   function renderGoals() {
     var wrap = document.getElementById("goal-list");
-    var stores = Core.stores();
+    var stores = Core.stores().filter(function (s) { return !s.parent; });
     if (!stores.length) {
       wrap.innerHTML = '<p class="settings-note">No stores loaded.</p>';
       return;

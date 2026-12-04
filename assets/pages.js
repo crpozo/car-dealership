@@ -41,6 +41,57 @@
       encodeURIComponent(storeId) + (suffix || "");
   }
 
+  /* ---- store segments ------------------------------------------------------
+     Some stores report one KPI file per department (Bay Ridge Auto Group:
+     Mazda, VW, Used). Each file is a child store; the parent shows them as
+     tabs and never as a total, because the slices are not known to add up. */
+  function kidsOf(store) {
+    if (!store) return [];
+    var order = store.segments || [];
+    return STORES().filter(function (s) { return s.parent === store.id; }).sort(function (a, b) {
+      return order.indexOf(a.segment) - order.indexOf(b.segment);
+    });
+  }
+  function parentIdOf(storeId) { var s = storeById(storeId); return s && s.parent ? s.parent : null; }
+  function pickedKid(store, range) {
+    var kids = kidsOf(store);
+    if (!kids.length) return null;
+    var want = null;
+    try { want = global.localStorage.getItem("icdash.seg." + store.id); } catch (e) { want = null; }
+    for (var i = 0; i < kids.length; i++) if (kids[i].id === want) return kids[i];
+    for (var j = 0; j < kids.length; j++) { try { if (hasData(storeMetrics(kids[j].id, range))) return kids[j]; } catch (e2) { /* next */ } }
+    return kids[0];
+  }
+  /* the store whose numbers stand for `store`: itself, or its selected tab */
+  function dataStore(store, range) { return pickedKid(store, range) || store; }
+  function familyHasData(store, range) {
+    var kids = kidsOf(store);
+    if (!kids.length) { try { return hasData(storeMetrics(store.id, range)); } catch (e) { return false; } }
+    return kids.some(function (k) { try { return hasData(storeMetrics(k.id, range)); } catch (e) { return false; } });
+  }
+  function setSegment(parentId, kidId) {
+    try { global.localStorage.setItem("icdash.seg." + parentId, kidId); } catch (e) { /* private mode */ }
+    if (global.App && global.App.render) global.App.render();
+  }
+  /* mode "card": buttons that swap the card's numbers in place;
+     mode "page": links between the departments' own pages */
+  function segBar(parent, activeId, mode) {
+    var kids = kidsOf(parent);
+    var bySeg = {};
+    kids.forEach(function (k) { bySeg[k.segment] = k; });
+    var names = (parent.segments && parent.segments.length) ? parent.segments : kids.map(function (k) { return k.segment; });
+    return '<div class="segbar" role="tablist" aria-label="' + esc(parent.name) + ' departments">' + names.map(function (n) {
+      var k = bySeg[n];
+      if (!k) return '<span class="seg-tab off" title="No ' + esc(n) + ' report has been received yet">' + esc(n) + "</span>";
+      var on = k.id === activeId;
+      var pick = "Pages.setSegment('" + esc(parent.id) + "','" + esc(k.id) + "')";
+      if (mode === "page") {
+        return '<a class="seg-tab' + (on ? " on" : "") + '" role="tab" aria-selected="' + on + '" href="' + esc(storeHref(k.id)) + '" onclick="' + pick + '">' + esc(n) + "</a>";
+      }
+      return '<button type="button" class="seg-tab' + (on ? " on" : "") + '" role="tab" aria-selected="' + on + '" onclick="' + pick + '">' + esc(n) + "</button>";
+    }).join("") + "</div>";
+  }
+
   function scopedStores(storeId) {
     if (!storeId) return STORES();
     var s = storeById(storeId);
@@ -200,7 +251,7 @@
   function withData(list, range) {
     var kept = [], missing = [];
     for (var i = 0; i < list.length; i++) {
-      if (hasData(storeMetrics(list[i].id, range))) kept.push(list[i]);
+      if (familyHasData(list[i], range)) kept.push(list[i]);
       else missing.push(list[i]);
     }
     return { list: kept, missing: missing };
@@ -485,11 +536,21 @@
       if (!seen[line]) { seen[line] = 1; lines.push(line); }
     }
     if (!lines.length) return "";
-    return '<div class="banner warn-banner" role="status">' +
-      "<strong>Partial coverage for " + esc(rangeLabel(range)) + "</strong>" +
+    /* A range that runs past today is simply a month still being reported; a
+       range fully in the past with holes is missing data. Say which one it is. */
+    var today = new Date(), pad = function (n) { return (n < 10 ? "0" : "") + n; };
+    var todayIso = today.getFullYear() + "-" + pad(today.getMonth() + 1) + "-" + pad(today.getDate());
+    var open = !!(range && range.end && String(range.end) > todayIso);
+    var title = open ? "Alert: data in progress for " + rangeLabel(range)
+                     : "Alert: incomplete data for " + rangeLabel(range);
+    var why = open ? "This period has not ended yet. Totals cover the days reported so far."
+                   : "Totals below cover only the days that were actually reported, so they understate the full period.";
+    return '<details class="banner warn-banner alert-acc" role="status">' +
+      '<summary><span class="alert-title">' + esc(title) + '</span>' +
+      '<span class="alert-count">' + lines.length + (lines.length === 1 ? " store" : " stores") + "</span></summary>" +
+      "<p>" + esc(why) + "</p>" +
       "<ul>" + lines.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>" +
-      "<p>Totals below cover only the days that were actually reported, so they understate the full period.</p>" +
-      "</div>";
+      "</details>";
   }
 
   /* Footnotes are switched off platform-wide at the client's request: the blocks of
@@ -626,7 +687,7 @@
       var c = C();
       var all = null;
       try { all = c.allStoresMetrics(range); } catch (e) { all = null; }
-      var list = STORES();
+      var list = STORES().filter(function (s) { return !s.parent; });   // departments ride on their parent's card
 
       var head = pageHead("Overview", "All stores · " + rangeLabel(range));
 
@@ -692,6 +753,8 @@
   /* status of one store for the current range (sidebar dots, filter chips) */
   function storeStatusFor(storeId, range) {
     try {
+      var own = storeById(storeId);
+      if (own) storeId = dataStore(own, range).id;
       var sm = storeMetrics(storeId, range);
       var cr = compareRange(range);
       var prior = cr ? storeMetrics(storeId, cr) : null;
@@ -706,10 +769,12 @@
      never an invented rating. */
   function storeCard(s, range, priorRange) {
     var c = C();
-    var sm = storeMetrics(s.id, range);
-    var prior = priorRange ? storeMetrics(s.id, priorRange) : null;
+    var ds = dataStore(s, range);            // the selected department, for a store reported in slices
+    var sm = storeMetrics(ds.id, range);
+    var prior = priorRange ? storeMetrics(ds.id, priorRange) : null;
     if (prior && !hasData(prior)) prior = null;
-    var href = storeHref(s.id);
+    var href = storeHref(ds.id);
+    var segs = ds !== s ? segBar(s, ds.id, "card") : "";
     var net = sm.internet || null;
     var eng = net ? net.contactPct : null;
     var ap = apptRate(net);
@@ -752,14 +817,14 @@
       '<div class="store-card-head">' + monogram(s.name) +
       '<span class="store-card-title"><span class="store-card-name">' + esc(s.name) + "</span>" +
       (sub ? '<span class="store-card-kicker">' + esc(sub) + "</span>" : "") +
-      "</span></div>" + pill + statusDetail +
+      "</span></div>" + segs + pill + statusDetail +
       '<div class="store-card-stats">' + rows.map(function (st) {
         return '<div class="scs" title="' + esc(st.t || "") + '"><span class="scs-l">' + esc(st.l) + "</span>" +
           '<span class="scs-v ' + esc(st.cls) + '">' + st.v + "</span></div>";
       }).join("") + "</div>" +
       '<div class="store-card-actions">' +
         '<a class="btn" href="' + esc(href) + '">View store</a>' +
-        '<a class="btn btn-accent" href="' + esc(href) + '/activity">Salesperson activity</a>' +
+        '<a class="btn btn-accent" href="' + esc(storeHref(s.id)) + '/activity">Salesperson activity</a>' +
       "</div>" +
       "</article>";
   }
@@ -818,7 +883,7 @@
         return '<section class="page">' + pageHead("Group not found") +
           emptyState("Unknown group", 'No dealer group "' + groupId + '" is loaded.') + "</section>";
       }
-      var members = STORES().filter(function (s) { return g.storeIds.indexOf(s.id) !== -1; });
+      var members = STORES().filter(function (s) { return g.storeIds.indexOf(s.id) !== -1 && !s.parent; });
       var shown = withData(members, range);
       var head = '<a class="backlink back-pill" href="#/overview">&larr; Back to dashboard</a>' +
         pageHead(g.name, shown.list.length + " of " + members.length + " stores reporting \u00b7 " + rangeLabel(range));
@@ -1022,9 +1087,11 @@
 
   function storeTabs(storeId, active) {
     var base = storeHref(storeId);
+    // salesperson reports are filed under the parent, not under one department
+    var actBase = parentIdOf(storeId) ? storeHref(parentIdOf(storeId)) : base;
     return '<nav class="subnav" aria-label="Store sections">' + STORE_TABS.map(function (t) {
       var on = t.id === active;
-      return '<a href="' + esc(base + t.suffix) + '"' + (on ? ' class="on" aria-current="page"' : "") +
+      return '<a href="' + esc((t.id === "activity" ? actBase : base) + t.suffix) + '"' + (on ? ' class="on" aria-current="page"' : "") +
         ">" + esc(t.label) + "</a>";
     }).join("") + "</nav>";
   }
@@ -1098,6 +1165,8 @@
         emptyState("Unknown store", 'No store with id "' + storeId + '" is loaded.') + "</section>";
     }
     var sm = storeMetrics(store.id, range);
+    var fam = store.parent ? storeById(store.parent) : (kidsOf(store).length ? store : null);
+    var famBar = fam ? segBar(fam, store.id, "page") : "";
     var meta = '<div class="store-meta">' +
       (store.crm ? '<span class="chip crm">' + esc(store.crm) + "</span>" : "") +
       (store.tools || []).map(function (t) { return '<span class="chip tool">' + esc(t) + "</span>"; }).join("") +
@@ -1112,7 +1181,7 @@
       '<div class="store-ident">' + monogram(store.name, true) +
       pageHead(store.name, rangeLabel(range) + (store.location ? " · " + store.location : "")) +
       "</div>" +
-      meta +
+      meta + famBar +
       storeTabs(store.id, active) +
       coverageBanner(range, [store.id]) +
       (active === "performance" ? sourcesPanel(store.id) : "") +
@@ -1130,6 +1199,8 @@
 
   function storeInternet(storeId, range) {
     return guard(function () {
+      var fam0 = storeById(storeId);
+      if (fam0 && kidsOf(fam0).length) storeId = dataStore(fam0, range).id;
       return storeShell(storeId, range, "internet", function () {
         return internet(range, storeId);
       });
@@ -1144,6 +1215,7 @@
         return '<section class="page">' + pageHead("Store not found") +
           emptyState("Unknown store", 'No store with id "' + storeId + '" is loaded.') + "</section>";
       }
+      if (kidsOf(store).length) return storeDetail(dataStore(store, range).id, range);
 
       var sm = storeMetrics(store.id, range);
       var head = pageHead(store.name, rangeLabel(range) + (store.location ? " · " + store.location : ""),
@@ -2547,7 +2619,7 @@
     var sel = {};
     ((u && u.stores) || []).forEach(function (x) { sel[x] = 1; });
     var groups = (c.groups ? c.groups() : []).slice();
-    var stores = STORES().slice().sort(function (a, b) { return a.name < b.name ? -1 : 1; });
+    var stores = STORES().filter(function (s) { return !s.parent; }).sort(function (a, b) { return a.name < b.name ? -1 : 1; });
     var role = u ? (u.role || (u.admin ? "admin" : "client")) : "client";
     var admin = role === "admin";
     var submit = isNew ? "Pages.adminCreate(this)" : "Pages.adminSave(this, '" + esc(u.username) + "')";
@@ -2923,6 +2995,7 @@
     filterStores: filterStores,
     filterStatus: filterStatus,
     storeStatusFor: storeStatusFor,
+    familyHasData: familyHasData, parentIdOf: parentIdOf, setSegment: setSegment,
     overview: overview,
     stores: storesPage,
     storeDetail: storeDetail,

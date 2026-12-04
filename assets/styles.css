@@ -1580,3 +1580,22 @@ tr.edit-row .user-form { border: 1px solid var(--line); border-radius: 16px; pad
 .link-btn { font: inherit; color: var(--brand-deep); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 .settings-logs > div { flex: 1 1 280px; min-width: 0; }
 .settings-logs .btn { flex: none; width: auto; }
+
+/* department tabs of a store reported in slices (Bay Ridge Auto Group) */
+.segbar { display: inline-flex; gap: 4px; padding: 4px; margin: 12px 0 2px; border: 1px solid var(--line); border-radius: 999px; background: var(--card); max-width: 100%; flex-wrap: wrap; }
+.seg-tab { font: inherit; font-size: 13px; font-weight: 600; line-height: 1.2; padding: 6px 14px; border-radius: 999px; border: 0; background: transparent; color: var(--muted); cursor: pointer; text-decoration: none; }
+.seg-tab:hover { color: var(--ink); }
+.seg-tab.on { background: var(--brand-tint); color: var(--ink); }
+.seg-tab.off { opacity: .45; cursor: help; }
+.store-card .segbar { margin: 12px 0 0; }
+
+/* coverage alert as an accordion */
+.alert-acc { padding: 0; }
+.alert-acc > summary { display: flex; align-items: center; gap: 12px; padding: 12px 16px; cursor: pointer; list-style: none; font-weight: 700; }
+.alert-acc > summary::-webkit-details-marker { display: none; }
+.alert-acc > summary::before { content: "\25B8"; font-size: 12px; transition: transform .15s; }
+.alert-acc[open] > summary::before { transform: rotate(90deg); }
+.alert-acc .alert-title { flex: 1 1 auto; min-width: 0; }
+.alert-acc .alert-count { flex: none; font-size: 12px; font-weight: 600; padding: 2px 10px; border-radius: 999px; border: 1px solid currentColor; opacity: .85; }
+.alert-acc > p { margin: 0 16px 8px 40px; }
+.alert-acc > ul { margin: 0 16px 14px 56px; max-height: 260px; overflow-y: auto; }
