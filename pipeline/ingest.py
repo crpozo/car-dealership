@@ -1037,6 +1037,9 @@ def momentum_pdf_rows(path):
     rows, header = [], None
     with fitz.open(path) as doc:
         for page in doc:
+            # the export is a rotated page; older PyMuPDF only finds tables on an upright one
+            if page.rotation and hasattr(page, "remove_rotation"):
+                page.remove_rotation()
             for table in page.find_tables().tables:
                 for cells in table.extract():
                     cells = [re.sub(r"\s+", " ", c or "").strip() for c in cells]
@@ -1051,8 +1054,14 @@ def momentum_pdf_rows(path):
                         fixed.append("%s.%s" % (m.group(1)[:-1] or "0", m.group(1)[-1]) if m else c)
                     rows.append(dict(zip(header, fixed)))
     if header is None:
-        raise ValueError("Momentum PDF: no table with a Store header")
+        raise ValueError("Momentum: PDF export without a readable table (Store header not found)")
     return rows
+
+
+def momentum_canonical(row):
+    """Same report, two layouts: Lehigh Valley Honda/Hyundai say "Prospects", the 21-column
+    layout (Acura, MB/Porsche, Dec 2026) says "Prospects Created". Rename to one set."""
+    return {MOMENTUM_PDF_COLS.get(re.sub(r"[^a-z]", "", (k or "").lower()), k): v for k, v in row.items()}
 MOMENTUM_COLS = {"Name", "Prospects", "Internet Prospects", "Internet Sales", "Total Sales",
                  "Outbound Calls", "Outbound Emails", "Outbound Texts", "Outbound Videos",
                  "Appts Created", "Show Appts"}
@@ -1083,6 +1092,7 @@ def parse_momentum(path):
     else:
         with open(path, newline="", encoding="utf-8-sig") as fh:
             rows = list(csv.DictReader(fh))
+    rows = [momentum_canonical(r) for r in rows]
     cols = set(rows[0].keys()) if rows else set()
     if not MOMENTUM_COLS <= cols:
         raise ValueError("Momentum: unexpected columns %s" % sorted(cols - MOMENTUM_COLS)[:5])
