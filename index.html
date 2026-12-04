@@ -30,9 +30,6 @@
     <a href="#/trends" class="side-item" data-side="trends">
       <span class="side-ico" aria-hidden="true">&#10148;</span>Trends
     </a>
-    <a href="#/logs" class="side-item" data-side="logs" data-admin-only hidden>
-      <span class="side-ico" aria-hidden="true">&#9776;</span>Logs
-    </a>
     <a href="#/admin" class="side-item" data-side="admin" data-admin-only hidden>
       <span class="side-ico" aria-hidden="true">&#9787;</span>Users
     </a>
@@ -135,6 +132,13 @@
       <p class="settings-note">Store goals are not in the CRM exports, so they start empty; a store with no goal shows &ldquo;no goal&rdquo; and is never colored red. The per-rep goal falls back to the default above (12) and drives the Sales Goal and Pace columns on Salesperson Activity.</p>
       <div id="goal-list" class="goal-list"></div>
     </div>
+  </div>
+  <div class="settings-block settings-logs" data-admin-only hidden>
+    <div>
+      <h3>Logs</h3>
+      <p class="settings-note">What each refresh brought in, store by store, and any file the pipeline could not use.</p>
+    </div>
+    <a class="btn" href="#/logs" onclick="document.getElementById('settings-toggle').click()">Open logs</a>
   </div>
   <div class="settings-actions">
     <button type="button" id="settings-reset" class="ghost-btn">Reset to defaults</button>

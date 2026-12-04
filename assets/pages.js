@@ -1071,7 +1071,6 @@
     return '<details class="panel sources-panel" open><summary><b>Data sources</b> <span class="muted">' +
       esc(rows.length) + " feeds \u00b7 newest file per feed, with the original document</span></summary>" +
       tableWrap(header + "<tbody>" + body + "</tbody>", "sources-tbl") +
-      '<p class="roster-note">"Received" is when the file hit the inbox; "Report range" is what the file says it covers. A Current Month feed that does not start on the 1st of this month was scheduled with a fixed custom range.</p>' +
       "</details>";
   }
 
@@ -1978,9 +1977,35 @@
       var raw = global.localStorage.getItem(TREND_KEY);
       var st = raw ? JSON.parse(raw) : {};
       var gran = st.gran === "day" || st.gran === "month" ? st.gran : "week";
-      return { metric: st.metric || "sold", gran: gran, hidden: st.hidden || {}, view: st.view === "grid" ? "grid" : "combined" };
-    } catch (e) { return { metric: "sold", gran: "week", hidden: {}, view: "combined" }; }
+      var out = { metric: st.metric || "sold", gran: gran, hidden: st.hidden || {}, picked: !!st.picked, view: st.view === "grid" ? "grid" : "combined" };
+      if (!out.picked) out.hidden = trendDefaultHidden();
+      return out;
+    } catch (e) { return { metric: "sold", gran: "week", hidden: {}, picked: false, view: "combined" }; }
   }
+  /* Until the reader picks stores, the chart opens on the largest few: thirty
+     lines on one chart say nothing. "Largest" = units sold over the last four weeks. */
+  var TREND_TOP = 8;
+  function trendTopIds() {
+    var c = C();
+    var ranked = trendStores().map(function (s2) {
+      var rows = [];
+      try { rows = c.trendSeries(s2.id, "week"); } catch (e) { rows = []; }
+      var sum = 0;
+      rows.slice(-4).forEach(function (r) { if (isNum(r.sold)) sum += r.sold; });
+      return { id: s2.id, v: sum };
+    });
+    ranked.sort(function (a, b) { return b.v - a.v || (a.id < b.id ? -1 : 1); });
+    return ranked.slice(0, TREND_TOP).map(function (r) { return r.id; });
+  }
+  function trendDefaultHidden() {
+    var hidden = {};
+    try {
+      var top = trendTopIds();
+      trendStores().forEach(function (s2) { if (top.indexOf(s2.id) < 0) hidden[s2.id] = 1; });
+    } catch (e) { hidden = {}; }
+    return hidden;
+  }
+  function trendShowTop() { var st = trendState(); st.hidden = trendDefaultHidden(); st.picked = true; saveTrendState(st); }
   function saveTrendState(st) {
     try { global.localStorage.setItem(TREND_KEY, JSON.stringify(st)); } catch (e) { /* private mode */ }
     if (global.App && global.App.render) global.App.render();
@@ -1991,6 +2016,7 @@
   function toggleTrendStore(id) {
     var st = trendState();
     if (st.hidden[id]) delete st.hidden[id]; else st.hidden[id] = 1;
+    st.picked = true;
     saveTrendState(st);
   }
   /* "Clear all" empties the chart so the reader can pick two or three stores
@@ -1999,6 +2025,7 @@
     var st = trendState();
     st.hidden = {};
     if (!show) trendStores().forEach(function (s2) { st.hidden[s2.id] = 1; });
+    st.picked = true;
     saveTrendState(st);
   }
 
@@ -2372,15 +2399,19 @@
       var shown = opts.stores.filter(function (entry) { return !st.hidden[entry.store.id]; }).length;
       chips = '<div class="trend-legend">' +
         '<span class="tl-actions">' +
+        '<button type="button" class="tl-act" onclick="Pages.trendShowTop()" title="The ' + TREND_TOP + ' stores with the most units sold in the last four weeks">Top ' + TREND_TOP + '</button>' +
         '<button type="button" class="tl-act" onclick="Pages.trendShowAll(false)"' + (shown ? "" : " disabled") + '>Clear all</button>' +
         '<button type="button" class="tl-act" onclick="Pages.trendShowAll(true)"' + (shown === opts.stores.length ? " disabled" : "") + '>Select all</button>' +
-        '<span class="tl-count">' + shown + " of " + opts.stores.length + "</span></span>" +
+        '<span class="tl-count">' + shown + " of " + opts.stores.length + " shown</span></span>" +
         opts.stores.map(function (entry) {
         var off = !!st.hidden[entry.store.id];
         return '<button type="button" class="tl-chip' + (off ? " off" : "") + '" aria-pressed="' + (!off) +
           '" onclick="Pages.toggleTrendStore(\'' + esc(entry.store.id) + '\')">' +
           '<span class="tl-dot" style="background:' + entry.color.css + '"></span>' + esc(entry.store.name) + "</button>";
-      }).join("") + "</div>";
+      }).join("") + "</div>" +
+        (shown > TREND_SLOTS && st.view !== "grid"
+          ? '<p class="trend-hint">Only the first ' + TREND_SLOTS + ' stores get their own color; the rest draw in gray. Pick fewer stores, or switch to <button type="button" class="link-btn" onclick="Pages.setTrendView(\'grid\')">Grid</button> to see one chart per store.</p>'
+          : "");
     }
     return '<div class="cards-toolbar trend-tools">' + sel + gran + view + "</div>" + chips;
   }
@@ -2392,7 +2423,12 @@
       var st = trendState();
       var metric = trendMetric(st.metric);
       var stores = trendStores();
-      var entries = stores.map(function (s2, i) { return { store: s2, color: trendColor(i) }; });
+      /* colors go to the stores on the chart, in order, so any pick of up to
+         eight stores is fully colored; hidden stores keep a gray swatch */
+      var vi = 0;
+      var entries = stores.map(function (s2) {
+        return { store: s2, color: st.hidden[s2.id] ? { css: "var(--faint)", dash: "" } : trendColor(vi++) };
+      });
       var seriesArr = [];
       entries.forEach(function (entry) {
         if (st.hidden[entry.store.id]) return;
@@ -2422,7 +2458,7 @@
           : '<div class="fig-card panel">' + emptyState("No stores selected", "Pick stores above or click Select all.") + "</div>";
       } else {
         chartHtml = '<div class="fig-card panel">' +
-          lineChart(seriesArr, { pct: metric.pct, direct: true, gran: st.gran, goal: trendGoal(metric), label: metric.label + " over time by store" }) +
+          lineChart(seriesArr, { pct: metric.pct, direct: seriesArr.length <= 4, gran: st.gran, goal: trendGoal(metric), label: metric.label + " over time by store" }) +
           "</div>";
       }
       return '<section class="page" id="page-trends">' + head +
@@ -2607,6 +2643,25 @@
     });
     return names.length ? names.join(", ") : "\u2014";
   }
+  /* The "Sees" cell: a few chips and a "+N more" that carries the full list. */
+  function adminAccessChips(ids) {
+    var c = C();
+    var items = (ids || []).map(function (id) {
+      var g = c.groupById ? c.groupById(id) : null;
+      if (g) return { name: g.name, group: true };
+      var st = c.storeById ? c.storeById(id) : null;
+      return { name: st ? st.name : id, group: false };
+    });
+    if (!items.length) return '<span class="muted">No stores yet</span>';
+    var MAX = 3;
+    var html = items.slice(0, MAX).map(function (x) {
+      return '<span class="acc-chip' + (x.group ? " grp" : "") + '" title="' + (x.group ? "Group" : "Store") + '">' + esc(x.name) + "</span>";
+    }).join("");
+    if (items.length > MAX) {
+      html += '<span class="acc-chip more" title="' + esc(items.slice(MAX).map(function (x) { return x.name; }).join(", ")) + '">+' + (items.length - MAX) + " more</span>";
+    }
+    return '<span class="acc-chips">' + html + "</span>";
+  }
   function initialsOf(u) {
     var src = (u.name || u.email || "?").trim();
     var parts = src.split(/[\s@._-]+/).filter(Boolean);
@@ -2634,7 +2689,7 @@
             '<td class="name"><span class="person"><span class="avatar">' + esc(initialsOf(u)) + "</span><span class=\"person-text\"><b>" + esc(u.name || (u.email || "").split("@")[0]) + (isMe ? ' <span class="muted">(you)</span>' : "") + "</b><small>" + esc(u.email || u.username) + "</small></span></span></td>" +
             "<td>" + (u.role === "admin" || u.admin ? '<span class="pill good role-pill"><span class="dot"></span>Admin</span>'
               : (u.role === "staff" ? '<span class="pill warn role-pill"><span class="dot"></span>Staff</span>' : '<span class="pill none role-pill">Client</span>')) + "</td>" +
-            '<td class="admin-access">' + (u.admin ? "All stores" : esc(adminLabel(u.stores))) + "</td>" +
+            '<td class="admin-access">' + (u.admin ? '<span class="acc-chips"><span class="acc-chip grp">All stores</span></span>' : adminAccessChips(u.stores)) + "</td>" +
             "<td>" + status + "</td>" +
             '<td class="admin-actions">' +
               '<button type="button" class="btn btn-sm" onclick="Pages.adminEdit(\'' + esc(u.username) + '\')">' + (editing ? "Close" : "Edit") + "</button>" +
@@ -2854,6 +2909,7 @@
     setTrendGran: setTrendGran,
     toggleTrendStore: toggleTrendStore,
     trendShowAll: trendShowAll,
+    trendShowTop: trendShowTop,
     setTrendView: setTrendView,
     setScope: setScope,
     chartMove: chartMove,
