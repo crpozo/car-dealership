@@ -692,7 +692,13 @@
     if (end && run) candidate = minIso(end, run);
     else candidate = end || run;
     if (!candidate) return null;
-    if (begin && dayNum(candidate) < dayNum(begin)) candidate = end || begin;
+    // A report run just before its own period starts (a "Current Month" export
+    // stamped the evening of the 30th, already covering the new month) holds
+    // nothing yet: date it on the first day, never on the far end of the month,
+    // where it would outrank every real daily report that follows.
+    if (begin && dayNum(candidate) < dayNum(begin)) {
+      candidate = (run && dayNum(begin) - dayNum(run) <= 3) ? begin : (end || begin);
+    }
     return candidate;
   }
 
