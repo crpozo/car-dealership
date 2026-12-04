@@ -1246,6 +1246,40 @@ def parse_momentum(path):
     return [kpi, sales]
 
 
+# Honda and Hyundai share one used-car team ("HoHy Used ..."). Momentum reports each
+# of those salespeople once per store with only that store's activity, so their two
+# rows are added together and the combined row is shown at both stores. Videos is the
+# exception: that count comes back identical in both reports (not split by store).
+MOMENTUM_SHARED_TEAMS = [(("lehigh-valley-honda", "lehigh-valley-hyundai"), "hohy used")]
+REP_SUM_FIELDS = ("goodLeads", "sold", "apptsScheduled", "apptsShown", "calls", "emails", "texts")
+
+
+def combine_shared_teams(snaps):
+    for store_ids, prefix in MOMENTUM_SHARED_TEAMS:
+        by_run = defaultdict(dict)                      # run date -> storeId -> sales snapshot
+        for snap in snaps:
+            if snap["kind"] == "sales" and snap["storeId"] in store_ids:
+                by_run[snap["runDate"]][snap["storeId"]] = snap
+        for run, per_store in by_run.items():
+            if len(per_store) < len(store_ids):
+                continue                                # one store's report missing that day: leave as sent
+            merged = {}
+            for snap in per_store.values():
+                for rep in snap["reps"]:
+                    if not (rep.get("group") or "").lower().startswith(prefix):
+                        continue
+                    m = merged.setdefault(rep["name"].strip().lower(), dict.fromkeys(REP_SUM_FIELDS + ("videos",), 0))
+                    for k in REP_SUM_FIELDS:
+                        m[k] += rep.get(k) or 0
+                    m["videos"] = max(m["videos"], rep.get("videos") or 0)
+            for snap in per_store.values():
+                for rep in snap["reps"]:
+                    m = merged.get(rep["name"].strip().lower())
+                    if m and (rep.get("group") or "").lower().startswith(prefix):
+                        rep.update(m)
+                        rep["sharedTeam"] = True
+
+
 def parse_momentum_files(paths):
     """-> [(path, snapshots | reason)]. Guard: when several store senders deliver a
     byte-identical file on the same day, the schedules all point at one saved
@@ -1275,6 +1309,7 @@ def parse_momentum_files(paths):
             out.append((path, parse_momentum(path)))
         except Exception as exc:  # noqa: BLE001
             out.append((path, str(exc)))
+    combine_shared_teams([snap for _, res in out if not isinstance(res, str) for snap in res])
     # The Executive Snapshot is the KPI report. Where a store has one, the KPI totals
     # derived from its Salesperson Stats step aside (that file keeps feeding the reps).
     with_exec = {snap["storeId"] for path, res in out if is_momentum_exec(path) and not isinstance(res, str)

@@ -69,6 +69,11 @@
     if (!kids.length) { try { return hasData(storeMetrics(store.id, range)); } catch (e) { return false; } }
     return kids.some(function (k) { try { return hasData(storeMetrics(k.id, range)); } catch (e) { return false; } });
   }
+  function setRepGoal(el) {
+    C().setRepGoal(el.getAttribute("data-store"), el.getAttribute("data-rep"), el.value === "" ? null : el.value);
+    if (global.App && global.App.render) global.App.render();
+  }
+
   function setSegment(parentId, kidId) {
     try { global.localStorage.setItem("icdash.seg." + parentId, kidId); } catch (e) { /* private mode */ }
     if (global.App && global.App.render) global.App.render();
@@ -516,6 +521,9 @@
    * full-period heading understates every count, so say it out loud rather than
    * leaving the reader to assume the month is complete. */
   function coverageBanner(range, storeIds) {
+    // data alerts are for The Internet Coaches team (staff and admins), not for store clients
+    var viewer = global.DASH_USER;
+    if (viewer && !viewer.staff) return "";
     var c = C();
     var ids = storeIds && storeIds.length
       ? storeIds
@@ -812,6 +820,21 @@
       { l: "Inet Sold", v: net ? num(net.sold, noNet) : na(noNet), cls: "none", t: "Sold from internet leads" },
       { l: "Total Sold", v: num(sm.total ? sm.total.sold : null, "No store total row for " + rangeLabel(range)) + soldDelta, cls: "none", t: "Total sold, all lead sources" }
     ];
+
+    // Momentum's Executive Snapshot splits every count into New and Used
+    if (s.crm === "Momentum" && sm.byLeadType) {
+      var nu = { "new": null, used: null };
+      sm.byLeadType.forEach(function (lt) {
+        (lt.byInventory || []).forEach(function (iv) {
+          var k = String(iv.inventoryType || "").toLowerCase();
+          if ((k === "new" || k === "used") && iv.metrics && isNum(iv.metrics.sold)) nu[k] = (nu[k] || 0) + iv.metrics.sold;
+        });
+      });
+      if (nu["new"] !== null || nu.used !== null) {
+        rows.push({ l: "New Sold", v: num(nu["new"], "Not reported"), cls: "none", t: "New vehicles sold, all lead sources" });
+        rows.push({ l: "Used Sold", v: num(nu.used, "Not reported"), cls: "none", t: "Used vehicles sold, all lead sources" });
+      }
+    }
 
     return '<article class="store-card" data-store-name="' + esc(s.name.toLowerCase()) + '" data-status="' + esc(st.band) + '">' +
       '<div class="store-card-head">' + monogram(s.name) +
@@ -1408,7 +1431,7 @@
       var st = c.settings || {};
       var sat = st.includeSaturday !== false;
       var days = null;
-      try { days = c.networkDays(range.start, range.end, sat); } catch (e) { days = null; }
+      try { days = c.networkDays(range.start, range.elapsedEnd || range.end, sat); } catch (e) { days = null; }
       var daysNote = "Working days in " + rangeLabel(range) + ": " + (days === null ? "?" : days) +
         " (NETWORKDAYS, Mon\u2013" + (sat ? "Sat" : "Fri") + ", no holiday calendar)";
       var priorRange = compareRange(range);
@@ -1446,11 +1469,18 @@
         if (g === null || !isNum(days) || !isNum(monthDays) || monthDays <= 0) return null;
         return g * days / monthDays;
       }
-      var GOAL_SRC = { plan: "from the Sales Goals export", store: "store setting", "default": "default (Settings)" };
+      var GOAL_SRC = { rep: "set for this salesperson", plan: "from the Sales Goals export", store: "store setting", "default": "default (Settings)" };
       function goalCell(r) {
         var g = repGoal(r);
-        if (g.goal === null) return td(na("No sales goal set"));
-        return td(esc(fmtN(g.goal)), "", "Monthly sales goal \u00b7 " + GOAL_SRC[g.source]);
+        // editable per person: typing a number sets this salesperson's own goal,
+        // clearing it falls back to the store goal (shown as the placeholder)
+        var base = c.getRepSalesGoal(curStoreId, { plan: r.plan });
+        return '<td class="num goal-td" title="Monthly sales goal \u00b7 ' + esc(g.goal === null ? "not set" : GOAL_SRC[g.source]) +
+          ' \u00b7 type a number to set this salesperson\u2019s own goal"><input type="number" min="0" step="1" class="repgoal-cell' +
+          (g.source === "rep" ? " own" : "") + '" aria-label="Monthly sales goal for ' + esc(r.name) + '"' +
+          ' data-store="' + esc(curStoreId) + '" data-rep="' + esc(r.name) + '"' +
+          ' placeholder="' + (base.goal === null ? "\u2014" : esc(fmtN(base.goal))) + '"' +
+          ' value="' + (g.source === "rep" ? esc(g.goal) : "") + '" onchange="Pages.setRepGoal(this)"></td>';
       }
       /* Pace = sold so far vs the goal pro-rated to the working days elapsed.
          100% means exactly on pace; colors follow the usual goal bands. */
@@ -1759,7 +1789,7 @@
     var range = c.resolveRange(tf.id, tf.start, tf.end);
     var sat = (c.settings || {}).includeSaturday !== false;
     var days = null;
-    try { days = c.networkDays(range.start, range.end, sat); } catch (e) { days = null; }
+    try { days = c.networkDays(range.start, range.elapsedEnd || range.end, sat); } catch (e) { days = null; }
     var stores = storeId ? scopedStores(storeId) : STORES();
     var rows = [["Store", "Salesperson", "Team", "Good Leads",
       "Calls", "Calls/Day", "Emails", "Emails/Day", "Texts", "Texts/Day",
@@ -2995,7 +3025,7 @@
     filterStores: filterStores,
     filterStatus: filterStatus,
     storeStatusFor: storeStatusFor,
-    familyHasData: familyHasData, parentIdOf: parentIdOf, setSegment: setSegment,
+    familyHasData: familyHasData, parentIdOf: parentIdOf, setSegment: setSegment, setRepGoal: setRepGoal,
     overview: overview,
     stores: storesPage,
     storeDetail: storeDetail,

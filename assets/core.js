@@ -27,6 +27,7 @@
     salesGoals: {},          // { storeId: units|null }  — null by default, never invented
     repSalesGoalDefault: 12, // per-salesperson monthly units (Scott's floor); managers adjust
     repSalesGoals: {},       // { storeId: units|null } per-store override of the rep default
+    repGoalsByRep: {},       // { storeId: { 'rep name': units } } one salesperson's own goal
     includeSaturday: true,   // dealerships work Saturdays
     engagementTarget: 0.80,  // Internet Actual Contact %
     apptTarget: 0.40,        // Appts set of contacted %
@@ -294,6 +295,9 @@
             s.salesGoals[k] = (g === null || g <= 0) ? null : g;
           }
         }
+        if ('repSalesGoalDefault' in saved) s.repSalesGoalDefault = numOrNull(saved.repSalesGoalDefault);
+        if (saved.repSalesGoals && typeof saved.repSalesGoals === 'object') s.repSalesGoals = saved.repSalesGoals;
+        if (saved.repGoalsByRep && typeof saved.repGoalsByRep === 'object') s.repGoalsByRep = saved.repGoalsByRep;
         if (typeof saved.includeSaturday === 'boolean') s.includeSaturday = saved.includeSaturday;
         if (numOrNull(saved.engagementTarget) !== null) s.engagementTarget = numOrNull(saved.engagementTarget);
         if (numOrNull(saved.apptTarget) !== null) s.apptTarget = numOrNull(saved.apptTarget);
@@ -351,13 +355,26 @@
   }
   /** Per-salesperson monthly sales goal: the rep's own plan from the Sales Goals
    *  export when one exists, else the store's override, else the default. */
+  function repGoalKey(name) { return String(name || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
   function getRepSalesGoal(storeId, rep) {
+    var mine = rep && rep.name && settings.repGoalsByRep && settings.repGoalsByRep[storeId]
+      ? numOrNull(settings.repGoalsByRep[storeId][repGoalKey(rep.name)]) : null;
+    if (mine !== null && mine > 0) return { goal: mine, source: 'rep' };
     var own = rep && rep.plan ? numOrNull(rep.plan.salesGoal) : null;
     if (own !== null && own > 0) return { goal: own, source: 'plan' };
     var st = numOrNull(settings.repSalesGoals ? settings.repSalesGoals[storeId] : null);
     if (st !== null && st > 0) return { goal: st, source: 'store' };
     var d = numOrNull(settings.repSalesGoalDefault);
     return d !== null && d > 0 ? { goal: d, source: 'default' } : { goal: null, source: null };
+  }
+  /** One salesperson's own monthly goal; empty clears it back to the store/default goal. */
+  function setRepGoal(storeId, name, goal) {
+    var g = numOrNull(goal), k = repGoalKey(name);
+    if (!settings.repGoalsByRep) settings.repGoalsByRep = {};
+    var forStore = settings.repGoalsByRep[storeId] || (settings.repGoalsByRep[storeId] = {});
+    if (g === null || g <= 0) delete forStore[k]; else forStore[k] = g;
+    saveSettings();
+    return forStore[k] === undefined ? null : forStore[k];
   }
   function setRepSalesGoal(storeId, goal) {
     var g = numOrNull(goal);
@@ -1048,7 +1065,11 @@
       }
     }
 
-    var cmp = comparisonFor(start, end, id);
+    // A range that runs past today (a whole month picked on the 4th) is only as long
+    // as the days elapsed: compare it with the same days of the previous month, and
+    // divide per-day figures by the days elapsed, never by the full month.
+    var elapsedEnd = (dayNum(end) > dayNum(anchor) && dayNum(start) <= dayNum(anchor)) ? anchor : end;
+    var cmp = comparisonFor(start, elapsedEnd, id);
     var label = id === 'custom' ? formatRange(start, end) : timeframeLabel(id);
 
     return {
@@ -1059,6 +1080,7 @@
       start: start,
       end: end,
       days: dayNum(end) - dayNum(start) + 1,
+      elapsedEnd: elapsedEnd,
       compareStart: cmp.start,
       compareEnd: cmp.end,
       compareLabel: cmp.label,
@@ -1999,6 +2021,7 @@
     setSalesGoal: setSalesGoal,
     getRepSalesGoal: getRepSalesGoal,
     setRepSalesGoal: setRepSalesGoal,
+    setRepGoal: setRepGoal,
     getSalesGoal: getSalesGoal,
     setTimeframe: setTimeframe,
     resetSettings: resetSettings,
