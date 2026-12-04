@@ -149,5 +149,6 @@ the EC2 role still needs `secretsmanager:PutSecretValue` on `scott-dash/focus-se
 all four Lehigh Valley schedules send the identical report, each store must schedule its own
 all-salespeople report (and a lead-source KPI report); a dedicated Matador user for the bot (TEMP since 2026-11-24: the Matador password stopped working;
 its failure alert goes only to the `scott-dashboard-renewals` topic, René, via `ALERT_TOPIC` in
-`/opt/run-refresh.sh`; remove that prefix once Matador signs in again); store
+`/opt/run-refresh.sh`; remove that prefix once Matador signs in again; since 2026-12-04 the
+"sources need attention" health alert also goes only to René the same way, at his request); store
 sales goals. Carlos: decide whether to purge `pipeline/data.json` from git history (force push).
