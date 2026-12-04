@@ -896,6 +896,13 @@ def parse_dc_pdf(path):
         return parse_dc_users(lines, path, run)
     if lines and lines[0].startswith(DC_MTD_TITLE):
         return parse_dc_salesman_mtd(lines, path, run)
+    # "VW KPI Comparison Report" / "Used KPI Comparison Report" (Bay Ridge Auto
+    # Group) are filtered slices that carry the store's own name: taking one as
+    # the store total showed a fraction of the leads, and a different slice each
+    # day. Only the unfiltered "KPI Comparison Report" is a store total.
+    if lines and lines[0].endswith("KPI Comparison Report") and lines[0] != "KPI Comparison Report":
+        raise ValueError("Filtered: \"%s\" is a filtered slice, not the store total; schedule the unfiltered KPI Comparison Report"
+                         % lines[0][:60])
 
     # section labels: the line right before each "Net Leads" header, and this
     # file's column order from the first section's header run
@@ -1965,13 +1972,14 @@ def write_run_log(data, xlsx, pdfs, mat_csv, other_csv, parsed, kept, dupes,
         if days >= STALE_DAYS:
             stale.append({"id": st["id"], "name": st["name"], "through": st["through"], "days": days})
     rejected = [{"file": f, "reason": r} for f, r in skipped if not benign_skip(r)]
-    # one Momentum problem produces a new file every day; alert on the reason once
+    # one such problem produces a new file every day; alert on the reason once
+    DAILY_REASONS = ("Momentum:", "Filtered:")
     seen_reason = set()
     rejected = [r for r in rejected
-                if not r["reason"].startswith("Momentum:")
+                if not r["reason"].startswith(DAILY_REASONS)
                 or (r["reason"] not in seen_reason and not seen_reason.add(r["reason"]))]
     for r in rejected:
-        if r["reason"].startswith("Momentum:"):
+        if r["reason"].startswith(DAILY_REASONS):
             r["file"] = r["reason"]
 
     entry = {
