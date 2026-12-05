@@ -110,6 +110,7 @@
 
   function signOut() {
     save(null);
+    cacheClear();
     state.user = null;
     global.DASH_DATA = null;
     global.DASH_USER = null;
@@ -144,9 +145,64 @@
     });
   }
 
-  /* Merge meta + the allowed store files into the DASH_DATA shape core.js expects. */
-  function loadData() {
+  /* --------------------------------------------------------- device cache
+     The last data this person loaded is kept in the browser (IndexedDB), so a
+     returning user sees the dashboard at once instead of a splash. Every load
+     still asks the API who they are and what they may see: if nothing changed
+     since the cached copy, the store files are not downloaded again; if access
+     was removed, the cache is wiped. Signing out wipes it too. */
+  var CACHE_V = 1;
+  function idb(mode, fn) {
+    return new Promise(function (resolve, reject) {
+      try {
+        var rq = global.indexedDB.open("icdash", 1);
+        rq.onupgradeneeded = function () { rq.result.createObjectStore("kv"); };
+        rq.onerror = function () { reject(rq.error); };
+        rq.onsuccess = function () {
+          var db = rq.result, req;
+          try {
+            var tx = db.transaction("kv", mode);
+            req = fn(tx.objectStore("kv"));
+            tx.oncomplete = function () { db.close(); resolve(req ? req.result : undefined); };
+            tx.onerror = tx.onabort = function () { db.close(); reject(tx.error); };
+          } catch (e) { db.close(); reject(e); }
+        };
+      } catch (e) { reject(e); }
+    });
+  }
+  function cacheGet() { return idb("readonly", function (st) { return st.get("data"); }).catch(function () { return null; }); }
+  function cachePut(v) { return idb("readwrite", function (st) { return st.put(v, "data"); }).catch(function () { /* no cache: still works */ }); }
+  function cacheClear() { return idb("readwrite", function (st) { return st.delete("data"); }).catch(function () { /* nothing to clear */ }); }
+  function tokenEmail() {
+    try {
+      var part = state.tokens.id.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
+      return String(JSON.parse(global.atob(part)).email || "").toLowerCase();
+    } catch (e) { return ""; }
+  }
+  function userOf(grant) {
+    var role = grant.role || (grant.admin ? "admin" : "client");
+    return { email: grant.email, name: grant.name, admin: !!grant.admin, role: role, staff: role === "staff" || role === "admin", storeIds: grant.storeIds || [] };
+  }
+  function apply(data, user) {
+    global.DASH_DATA = data;
+    global.DASH_USER = user;
+    state.user = user;
+  }
+  function sameGrant(cached, grant) {
+    if (!cached || !grant.generatedAt || cached.generatedAt !== grant.generatedAt) return false;
+    var u = userOf(grant), c = cached.user || {};
+    return c.email === u.email && c.name === u.name && c.role === u.role && (c.storeIds || []).join(",") === u.storeIds.join(",");
+  }
+
+  /* Merge meta + the allowed store files into the DASH_DATA shape core.js expects.
+     `cached` is the device copy already on screen, if any. Resolves to
+     { fresh: true } when new data was downloaded and applied. */
+  function loadData(cached) {
     return api("/data").then(function (grant) {
+      if (sameGrant(cached, grant)) {
+        apply(cached.data, cached.user);
+        return { fresh: false };
+      }
       var allowed = {};
       (grant.storeIds || []).forEach(function (id) { allowed[id] = 1; });
       return Promise.all([fetchJson(grant.meta)].concat(grant.files.map(function (f) { return fetchJson(f.url); })))
@@ -169,11 +225,10 @@
             for (var ck in (sf.childCoverage || {})) data.coverage[ck] = sf.childCoverage[ck];
           });
           if (!grant.admin) delete data.runs;   // the Logs page is for admins
-          global.DASH_DATA = data;
-          var role = grant.role || (grant.admin ? "admin" : "client");
-          global.DASH_USER = { email: grant.email, name: grant.name, admin: !!grant.admin, role: role, staff: role === "staff" || role === "admin", storeIds: grant.storeIds || [] };
-          state.user = global.DASH_USER;
-          return data;
+          var user = userOf(grant);
+          apply(data, user);
+          cachePut({ v: CACHE_V, generatedAt: grant.generatedAt || null, user: user, data: data });
+          return { fresh: true };
         });
     });
   }
@@ -420,12 +475,30 @@
     // A returning user never sees the sign-in form: a quiet splash while the
     // token is refreshed and the data loads, then straight into the dashboard.
     showLogin("loading");
-    loadData().then(function () {
-      hideLogin();
-      if (global.App && global.App.boot) global.App.boot();
-    }).catch(function (err) {
-      save(null);
-      showLogin("signin", { text: err && err.status === 403 ? "Access denied." : "Please sign in again.", kind: "" });
+    cacheGet().then(function (c) {
+      var mine = c && c.v === CACHE_V && c.data && c.user && c.user.email && String(c.user.email).toLowerCase() === tokenEmail();
+      if (mine) {
+        // paint from the device copy now; the API check below runs behind it
+        apply(c.data, c.user);
+        hideLogin();
+        if (global.App && global.App.boot) global.App.boot();
+      } else {
+        c = null;
+      }
+      return loadData(c).then(function (res) {
+        if (!c) hideLogin();
+        if ((!c || res.fresh) && global.App && global.App.boot) global.App.boot();
+      }).catch(function (err) {
+        // offline with a device copy on screen: keep it. Anything else means the
+        // session or the access is gone.
+        if (c && err instanceof TypeError) return;
+        save(null);
+        cacheClear();
+        state.user = null; global.DASH_DATA = null; global.DASH_USER = null;
+        // the device copy was already on screen: start clean so none of it stays behind the sign-in form
+        if (c) { global.location.reload(); return; }
+        showLogin("signin", { text: err && err.status === 403 ? "Access denied." : "Please sign in again.", kind: "" });
+      });
     });
   }
 

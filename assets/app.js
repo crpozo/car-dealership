@@ -750,6 +750,7 @@
     if (booted) { Core.init(global.DASH_DATA); applyUser(); render(); return; }
     booted = true;
     boot();
+    if (Pages.adminPrefetch) global.setTimeout(Pages.adminPrefetch, 1200);
   }
   global.App = { render: function () { render(); }, boot: bootOnce };
 

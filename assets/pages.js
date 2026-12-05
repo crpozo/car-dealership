@@ -2771,6 +2771,13 @@
     });
   }
 
+  /* Admins get the list fetched in the background right after the dashboard
+     opens, so the Users page has it by the time they click. */
+  function adminPrefetch() {
+    var me = global.DASH_USER;
+    if (me && me.admin && ADMIN.users === null && !ADMIN.loading) adminLoad();
+  }
+
   /* The invite / edit form. `u` is null for a new invite. */
   function adminForm(u) {
     var c = C();
@@ -2910,7 +2917,7 @@
       var create = ADMIN.creating ? '<section class="panel user-panel">' + adminForm(null) + "</section>" : "";
 
       var list;
-      if (ADMIN.loading) list = '<section class="panel"><p class="muted">Loading users\u2026</p></section>';
+      if (ADMIN.loading && ADMIN.users === null) list = '<section class="panel"><p class="muted">Loading users\u2026</p></section>';
       else if (ADMIN.error) list = '<section class="panel"><p class="delta down">' + esc(ADMIN.error) + '</p><button type="button" class="ghost-btn" onclick="Pages.adminReload()">Try again</button></section>';
       else {
         var rows = (ADMIN.users || []).map(function (u) {
@@ -3142,6 +3149,7 @@
     setTrendGran: setTrendGran,
     toggleTrendStore: toggleTrendStore,
     trendShowAll: trendShowAll,
+    adminPrefetch: adminPrefetch,
     trendShowTop: trendShowTop,
     trendPickSet: trendPickSet,
     trendHi: trendHi,

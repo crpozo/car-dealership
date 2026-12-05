@@ -18,7 +18,7 @@ Globals:
   Function:
     Runtime: python3.12
     Timeout: 20
-    MemorySize: 256
+    MemorySize: 1024
 Resources:
   DataBucket:
     Type: AWS::S3::Bucket

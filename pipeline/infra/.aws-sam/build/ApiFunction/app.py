@@ -13,9 +13,11 @@ import gzip
 import json
 import os
 import re
+import time
 import urllib.parse
 
 import boto3
+from concurrent.futures import ThreadPoolExecutor
 from botocore.exceptions import ClientError
 
 BUCKET = os.environ["BUCKET"]
@@ -70,12 +72,23 @@ def set_role(username, role):
             pass
 
 
+_META = {"at": 0.0, "value": None}
+META_TTL = 60   # seconds a warm container reuses the store list
+
+
 def load_meta():
+    """The store and group list. Read from S3 at most once a minute per warm
+    container: it only changes when the pipeline publishes."""
+    now = time.time()
+    if _META["value"] is not None and now - _META["at"] < META_TTL:
+        return _META["value"]
     obj = s3.get_object(Bucket=BUCKET, Key="data/meta.json")
     raw = obj["Body"].read()
     if raw[:2] == b"\x1f\x8b":            # stored gzipped (Content-Encoding: gzip)
         raw = gzip.decompress(raw)
-    return json.loads(raw)
+    _META["value"] = json.loads(raw)
+    _META["at"] = now
+    return _META["value"]
 
 
 def allowed_store_ids(claims, meta):
@@ -189,7 +202,10 @@ def list_users():
         token = res.get("PaginationToken")
         if not token:
             break
-    out = [user_view(u, groups_for(u["Username"])) for u in users]
+    # one role lookup per user, all at once instead of one after another
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        roles = list(pool.map(lambda u: groups_for(u["Username"]), users))
+    out = [user_view(u, g) for u, g in zip(users, roles)]
     out.sort(key=lambda x: (not x["admin"], (x["email"] or "").lower()))
     return reply(200, {"users": out})
 
