@@ -1608,3 +1608,7 @@ tr.edit-row .user-form { border: 1px solid var(--line); border-radius: 16px; pad
 .repgoal-cell.own { font-weight: 700; }
 .repgoal-cell:hover, .repgoal-cell:focus { border-color: currentColor; outline: none; background: rgba(127,127,127,.08); }
 @media print { .repgoal-cell { border: 0; } }
+/* Cards in a row share one height: the buttons sit on the bottom edge and the
+   spare room goes above the divider, not under the buttons. */
+.store-card .store-card-stats { margin-bottom: 20px; }
+.store-card .store-card-actions { margin-top: auto; }
