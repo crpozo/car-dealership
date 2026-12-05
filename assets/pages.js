@@ -2074,15 +2074,28 @@
   /* ---------------------------------------------------- performance over time */
 
   var TREND_KEY = "icdash.trend";
+  /* One render asks for the same store's series several times (ranking, the
+     store list, the chart). The memo lives for the current tick only, so new
+     data or a settings change is never served stale. */
+  var TS_MEMO = null;
+  function tSeries(id, gran) {
+    if (!TS_MEMO) { TS_MEMO = {}; global.setTimeout(function () { TS_MEMO = null; }, 0); }
+    var k = id + "|" + gran;
+    if (!TS_MEMO[k]) {
+      try { TS_MEMO[k] = C().trendSeries(id, gran); } catch (e) { TS_MEMO[k] = []; }
+    }
+    return TS_MEMO[k];
+  }
   function trendState() {
     try {
       var raw = global.localStorage.getItem(TREND_KEY);
       var st = raw ? JSON.parse(raw) : {};
       var gran = st.gran === "day" || st.gran === "month" ? st.gran : "week";
-      var out = { metric: st.metric || "sold", gran: gran, hidden: st.hidden || {}, picked: !!st.picked, view: st.view === "grid" ? "grid" : "combined" };
+      var out = { metric: st.metric || "sold", gran: gran, hidden: st.hidden || {}, picked: !!st.picked, view: st.view === "grid" ? "grid" : "combined",
+        set: st.set || (st.picked ? "custom" : "top") };
       if (!out.picked) out.hidden = trendDefaultHidden();
       return out;
-    } catch (e) { return { metric: "sold", gran: "week", hidden: {}, picked: false, view: "combined" }; }
+    } catch (e) { return { metric: "sold", gran: "week", hidden: {}, picked: false, view: "combined", set: "top" }; }
   }
   /* Until the reader picks stores, the chart opens on the largest few: thirty
      lines on one chart say nothing. "Largest" = units sold over the last four weeks. */
@@ -2090,8 +2103,7 @@
   function trendTopIds() {
     var c = C();
     var ranked = trendStores().map(function (s2) {
-      var rows = [];
-      try { rows = c.trendSeries(s2.id, "week"); } catch (e) { rows = []; }
+      var rows = tSeries(s2.id, "week");
       var sum = 0;
       rows.slice(-4).forEach(function (r) { if (isNum(r.sold)) sum += r.sold; });
       return { id: s2.id, v: sum };
@@ -2107,7 +2119,22 @@
     } catch (e) { hidden = {}; }
     return hidden;
   }
-  function trendShowTop() { var st = trendState(); st.hidden = trendDefaultHidden(); st.picked = true; saveTrendState(st); }
+  function trendShowTop() { trendPickSet("top"); }
+  /* Store sets: the tabs above the chart. "top" = the largest few, "all" =
+     every store, "g:<id>" = one dealer group. Any manual pick becomes "custom". */
+  function trendPickSet(key) {
+    var st = trendState();
+    var hidden = {};
+    if (key === "top") hidden = trendDefaultHidden();
+    else if (key.indexOf("g:") === 0) {
+      var grp = null;
+      try { grp = C().groupById(key.slice(2)); } catch (e) { grp = null; }
+      var ids = grp ? grp.storeIds || [] : [];
+      trendStores().forEach(function (s2) { if (ids.indexOf(s2.id) < 0) hidden[s2.id] = 1; });
+    }
+    st.hidden = hidden; st.picked = true; st.set = key;
+    saveTrendState(st);
+  }
   function saveTrendState(st) {
     try { global.localStorage.setItem(TREND_KEY, JSON.stringify(st)); } catch (e) { /* private mode */ }
     if (global.App && global.App.render) global.App.render();
@@ -2118,7 +2145,7 @@
   function toggleTrendStore(id) {
     var st = trendState();
     if (st.hidden[id]) delete st.hidden[id]; else st.hidden[id] = 1;
-    st.picked = true;
+    st.picked = true; st.set = "custom";
     saveTrendState(st);
   }
   /* "Clear all" empties the chart so the reader can pick two or three stores
@@ -2127,7 +2154,7 @@
     var st = trendState();
     st.hidden = {};
     if (!show) trendStores().forEach(function (s2) { st.hidden[s2.id] = 1; });
-    st.picked = true;
+    st.picked = true; st.set = show ? "all" : "custom";
     saveTrendState(st);
   }
 
@@ -2171,9 +2198,7 @@
     var g = scopeGroup();
     if (g) all = all.filter(function (s2) { return g.storeIds.indexOf(s2.id) >= 0; });
     for (var i = 0; i < all.length; i++) {
-      var series = [];
-      try { series = c.trendSeries(all[i].id, "week"); } catch (e) { series = []; }
-      if (series.length) out.push(all[i]);
+      if (tSeries(all[i].id, "week").length) out.push(all[i]);
     }
     return out;
   }
@@ -2213,7 +2238,7 @@
 
   function lineChart(seriesArr, opts) {
     opts = opts || {};
-    var W = 960, H = opts.compact ? 230 : 340, L = 56, R = opts.direct ? 136 : 28, T = 18, B = 36;
+    var W = 960, H = opts.compact ? 230 : (opts.tall ? 420 : 340), L = 56, R = opts.direct ? 136 : 28, T = 18, B = 36;
     var dates = {};
     seriesArr.forEach(function (sr) { sr.points.forEach(function (pt) { dates[pt.d] = 1; }); });
     var xs = Object.keys(dates).sort();
@@ -2269,7 +2294,30 @@
     var uid = "lc" + (++LC_UID);
     var single = seriesArr.length === 1;
     var showDots = single ? xs.length <= 70 : xs.length <= 16;
-    var defs = "", areas = "", lines = "", dots = "", labels = "", hoverDots = "";
+    var defs = "", areas = "", marks = "", labels = "", hoverDots = "";
+    /* Monotone cubic through every point: reads as one line instead of a
+       zigzag, and never overshoots a value. Returns one command per segment. */
+    function curveCmds(seg) {
+      var n = seg.length, cmds = [], m = [], dl = [], i2;
+      if (n < 3) { for (i2 = 1; i2 < n; i2++) cmds.push("L" + seg[i2][0].toFixed(1) + " " + seg[i2][1].toFixed(1)); return cmds; }
+      for (i2 = 0; i2 < n - 1; i2++) dl.push((seg[i2 + 1][1] - seg[i2][1]) / (seg[i2 + 1][0] - seg[i2][0]));
+      m[0] = dl[0]; m[n - 1] = dl[n - 2];
+      for (i2 = 1; i2 < n - 1; i2++) {
+        if (dl[i2 - 1] * dl[i2] <= 0) m[i2] = 0;
+        else {
+          var h0 = seg[i2][0] - seg[i2 - 1][0], h1 = seg[i2 + 1][0] - seg[i2][0];
+          m[i2] = 3 * (h0 + h1) / ((2 * h1 + h0) / dl[i2 - 1] + (h1 + 2 * h0) / dl[i2]);
+        }
+      }
+      for (i2 = 0; i2 < n - 1; i2++) {
+        var h = seg[i2 + 1][0] - seg[i2][0];
+        cmds.push("C" + (seg[i2][0] + h / 3).toFixed(1) + " " + (seg[i2][1] + m[i2] * h / 3).toFixed(1) + " " +
+          (seg[i2 + 1][0] - h / 3).toFixed(1) + " " + (seg[i2 + 1][1] - m[i2 + 1] * h / 3).toFixed(1) + " " +
+          seg[i2 + 1][0].toFixed(1) + " " + seg[i2 + 1][1].toFixed(1));
+      }
+      return cmds;
+    }
+    var lastX = X(xs[xs.length - 1]);
     var model = { W: W, H: H, pct: !!opts.pct, gran: opts.gran || "", xs: xs, xpx: xs.map(function (d) { return Math.round(X(d) * 10) / 10; }), series: [] };
 
     seriesArr.forEach(function (sr, si) {
@@ -2289,10 +2337,17 @@
       model.series.push({ name: sr.name, color: sr.color, dash: sr.dash || "", v: vals, y: ys, sub: subs });
       if (!segs.length) return;
 
+      var lines = "", dots = "";
       segs.forEach(function (seg) {
-        var d = seg.map(function (p, i) { return (i ? "L" : "M") + p[0].toFixed(1) + " " + p[1].toFixed(1); }).join(" ");
-        lines += '<path d="' + d + '" fill="none" stroke="' + sr.color + '" stroke-width="2"' +
-          (sr.dash ? ' stroke-dasharray="' + sr.dash + '"' : "") + ' stroke-linejoin="round" stroke-linecap="round"/>';
+        var cmds = curveCmds(seg);
+        var mv = function (p) { return "M" + p[0].toFixed(1) + " " + p[1].toFixed(1); };
+        var d = mv(seg[0]) + " " + cmds.join(" ");
+        /* the period still in progress is drawn dashed: it is not a drop */
+        var tail = opts.partialLast && seg.length > 1 && Math.abs(seg[seg.length - 1][0] - lastX) < 0.5;
+        var solid = tail ? mv(seg[0]) + " " + cmds.slice(0, -1).join(" ") : d;
+        var attrs = ' fill="none" stroke="' + sr.color + '" stroke-width="2.25" stroke-linejoin="round" stroke-linecap="round"';
+        if (!tail || seg.length > 2) lines += '<path d="' + solid + '"' + attrs + (sr.dash ? ' stroke-dasharray="' + sr.dash + '"' : "") + "/>";
+        if (tail) lines += '<path d="' + mv(seg[seg.length - 2]) + " " + cmds[cmds.length - 1] + '"' + attrs + ' stroke-dasharray="2 5" opacity=".75"/>';
         if (single && seg.length > 1) {
           areas += '<path d="' + d + " L" + seg[seg.length - 1][0].toFixed(1) + " " + base + " L" + seg[0][0].toFixed(1) + " " + base +
             ' Z" fill="url(#' + uid + 'g)" stroke="none"/>';
@@ -2310,7 +2365,11 @@
               '" fill="' + sr.color + '" stroke="var(--card)" stroke-width="2"/>';
           });
         });
+      } else if (last) {
+        /* too dense for a marker on every point: anchor the latest one */
+        dots += '<circle cx="' + X(last.d).toFixed(1) + '" cy="' + Y(last.v).toFixed(1) + '" r="4" fill="' + sr.color + '" stroke="var(--card)" stroke-width="2"/>';
       }
+      marks += '<g class="lc-ser" data-si="' + si + '">' + lines + dots + "</g>";
       hoverDots += '<circle class="lc-hd" data-si="' + si + '" r="5.5" fill="' + sr.color + '" stroke="var(--card)" stroke-width="2.5" style="display:none"/>';
       if (last) {
         if (single) {
@@ -2328,7 +2387,7 @@
     return '<div class="lc" tabindex="0" role="group" aria-label="' + esc((opts.label || "Trend chart") + ". Use the arrow keys to read values.") +
       '" data-chart="' + esc(JSON.stringify(model)) +
       '" onpointermove="Pages.chartMove(event,this)" onpointerleave="Pages.chartLeave(this)" onblur="Pages.chartLeave(this)" onkeydown="Pages.chartKey(event,this)">' +
-      '<svg viewBox="0 0 ' + W + " " + H + '" aria-hidden="true">' + defs + grid + goalSvg + areas + lines + dots + labels + ticks + hover + "</svg>" +
+      '<svg viewBox="0 0 ' + W + " " + H + '" aria-hidden="true">' + defs + grid + goalSvg + areas + marks + labels + ticks + hover + "</svg>" +
       '<div class="lc-tip" hidden></div></div>';
   }
 
@@ -2479,49 +2538,120 @@
     tip.style.top = Math.round(topPx) + "px";
   }
 
+  /* Is the newest bucket still filling up? A week or month that has not ended
+     (as of the newest daily report on file) is drawn dashed. */
+  function trendPartial(gran, ids) {
+    if (gran === "day") return false;
+    var lastDay = "", lastBucket = "";
+    ids.forEach(function (id) {
+      var d = tSeries(id, "day"), b = tSeries(id, gran);
+      if (d.length && d[d.length - 1].date > lastDay) lastDay = d[d.length - 1].date;
+      if (b.length && b[b.length - 1].date > lastBucket) lastBucket = b[b.length - 1].date;
+    });
+    if (!lastDay || !lastBucket) return false;
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(lastBucket);
+    if (!m) return false;
+    var end = gran === "month" ? new Date(Date.UTC(+m[1], +m[2], 0)) : new Date(Date.UTC(+m[1], +m[2] - 1, +m[3] + 6));
+    return lastDay < end.toISOString().slice(0, 10);
+  }
+
   function trendControls(st, opts) {
-    var sel = '<select onchange="Pages.setTrendMetric(this.value)" aria-label="Metric">' +
+    var tabs = '<div class="trend-tabs" role="tablist" aria-label="Metric">' +
       TREND_METRICS.map(function (m) {
-        return '<option value="' + m.key + '"' + (st.metric === m.key ? " selected" : "") + ">" + esc(m.label) + "</option>";
-      }).join("") + "</select>";
+        var on = st.metric === m.key;
+        return '<button type="button" role="tab" class="trend-tab' + (on ? " on" : "") + '" aria-selected="' + on +
+          '" onclick="Pages.setTrendMetric(\'' + m.key + '\')">' + esc(m.label) + "</button>";
+      }).join("") + "</div>";
     var gran = '<span class="view-toggle" role="group" aria-label="Granularity">' +
       '<button type="button" class="vt-btn' + (st.gran === "day" ? " on" : "") + '" onclick="Pages.setTrendGran(\'day\')">Daily</button>' +
       '<button type="button" class="vt-btn' + (st.gran === "week" ? " on" : "") + '" onclick="Pages.setTrendGran(\'week\')">Weekly</button>' +
       '<button type="button" class="vt-btn' + (st.gran === "month" ? " on" : "") + '" onclick="Pages.setTrendGran(\'month\')">Monthly</button>' +
       "</span>";
-    var view = "";
-    if (opts && opts.stores) {
-      view = '<span class="view-toggle" role="group" aria-label="Layout">' +
-        '<button type="button" class="vt-btn' + (st.view !== "grid" ? " on" : "") + '" onclick="Pages.setTrendView(\'combined\')" title="Every store on one chart">One chart</button>' +
-        '<button type="button" class="vt-btn' + (st.view === "grid" ? " on" : "") + '" onclick="Pages.setTrendView(\'grid\')" title="One small chart per store, same scale">Grid</button>' +
-        "</span>";
+    if (!opts || !opts.stores) return tabs + '<div class="cards-toolbar trend-tools">' + gran + "</div>";
+
+    var view = '<span class="view-toggle" role="group" aria-label="Layout">' +
+      '<button type="button" class="vt-btn' + (st.view !== "grid" ? " on" : "") + '" onclick="Pages.setTrendView(\'combined\')" title="Every store on one chart">One chart</button>' +
+      '<button type="button" class="vt-btn' + (st.view === "grid" ? " on" : "") + '" onclick="Pages.setTrendView(\'grid\')" title="One small chart per store, same scale">Grid</button>' +
+      "</span>";
+    var shown = opts.stores.filter(function (entry) { return !st.hidden[entry.store.id]; }).length;
+    function pill(key, label, title) {
+      var on = st.set === key;
+      return '<button type="button" class="ts-pill' + (on ? " on" : "") + '" aria-pressed="' + on + '"' +
+        (title ? ' title="' + esc(title) + '"' : "") + ' onclick="Pages.trendPickSet(\'' + esc(key) + '\')">' + esc(label) + "</button>";
     }
-    var chips = "";
-    if (opts && opts.stores) {
-      var shown = opts.stores.filter(function (entry) { return !st.hidden[entry.store.id]; }).length;
-      chips = '<div class="trend-legend">' +
-        '<span class="tl-actions">' +
-        '<button type="button" class="tl-act" onclick="Pages.trendShowTop()" title="The ' + TREND_TOP + ' stores with the most units sold in the last four weeks">Top ' + TREND_TOP + '</button>' +
-        '<button type="button" class="tl-act" onclick="Pages.trendShowAll(false)"' + (shown ? "" : " disabled") + '>Clear all</button>' +
-        '<button type="button" class="tl-act" onclick="Pages.trendShowAll(true)"' + (shown === opts.stores.length ? " disabled" : "") + '>Select all</button>' +
-        '<span class="tl-count">' + shown + " of " + opts.stores.length + " shown</span></span>" +
-        opts.stores.map(function (entry) {
+    var sets = pill("top", "Top " + TREND_TOP, "The " + TREND_TOP + " stores with the most units sold in the last four weeks");
+    if (!scopeGroup()) {
+      var have = {};
+      opts.stores.forEach(function (entry) { have[entry.store.id] = 1; });
+      var groups = [];
+      try { groups = C().groups() || []; } catch (e) { groups = []; }
+      groups.forEach(function (g) {
+        var n = (g.storeIds || []).filter(function (id) { return have[id]; }).length;
+        if (n) sets += pill("g:" + g.id, g.name, n + (n === 1 ? " store" : " stores"));
+      });
+    }
+    sets += pill("all", "All stores");
+    if (st.set === "custom") sets += '<span class="ts-pill on custom">Custom <span class="ts-n">' + shown + "</span></span>";
+
+    var picker = '<details class="trend-pick"' + (st.set === "custom" ? " open" : "") + '>' +
+      '<summary>Choose stores <span class="tp-count">' + shown + " of " + opts.stores.length + " shown</span></summary>" +
+      '<div class="trend-legend">' +
+      opts.stores.map(function (entry) {
         var off = !!st.hidden[entry.store.id];
         return '<button type="button" class="tl-chip' + (off ? " off" : "") + '" aria-pressed="' + (!off) +
           '" onclick="Pages.toggleTrendStore(\'' + esc(entry.store.id) + '\')">' +
           '<span class="tl-dot" style="background:' + entry.color.css + '"></span>' + esc(entry.store.name) + "</button>";
-      }).join("") + "</div>" +
-        (shown > TREND_SLOTS && st.view !== "grid"
-          ? '<p class="trend-hint">Only the first ' + TREND_SLOTS + ' stores get their own color; the rest draw in gray. Pick fewer stores, or switch to <button type="button" class="link-btn" onclick="Pages.setTrendView(\'grid\')">Grid</button> to see one chart per store.</p>'
-          : "");
-    }
-    return '<div class="cards-toolbar trend-tools">' + sel + gran + view + "</div>" + chips;
+      }).join("") +
+      '<button type="button" class="tl-act" onclick="Pages.trendShowAll(false)"' + (shown ? "" : " disabled") + ">Clear all</button>" +
+      "</div></details>";
+    var hint = shown > TREND_SLOTS && st.view !== "grid"
+      ? '<p class="trend-hint">One chart colors the first ' + TREND_SLOTS + ' stores and draws the rest in gray. Pick a group, or switch to <button type="button" class="link-btn" onclick="Pages.setTrendView(\'grid\')">Grid</button> for one chart per store.</p>'
+      : "";
+    return tabs + '<div class="cards-toolbar trend-tools"><span class="ts-pills" role="group" aria-label="Stores">' + sets + "</span>" + gran + view + "</div>" + picker + hint;
+  }
+
+  /* Ranked key beside the chart: latest value and change for every line, so
+     nobody has to trace eight colors back to a legend. Hovering a row lifts
+     its line. */
+  function trendRank(seriesArr, metric, gran, partial) {
+    var rows = [];
+    seriesArr.forEach(function (sr, si) {
+      var pts = sr.points.filter(function (p) { return isNum(p.v); });
+      if (!pts.length) return;
+      var last = pts[pts.length - 1], prev = pts.length > 1 ? pts[pts.length - 2] : null;
+      rows.push({ sr: sr, si: si, v: last.v, d: prev ? last.v - prev.v : null });
+    });
+    if (!rows.length) return "";
+    rows.sort(function (a, b) { return b.v - a.v || (a.sr.name < b.sr.name ? -1 : 1); });
+    return '<aside class="trend-rank' + (partial ? " partial" : "") + '" aria-label="Latest values">' +
+      '<div class="tr-head">Latest ' + esc(granWord(gran)) + (partial ? " so far" : "") + "</div>" +
+      rows.map(function (r) {
+        var dTxt = "", cls = "";
+        if (r.d !== null && !partial) {
+          dTxt = r.d === 0 ? "0" : (r.d > 0 ? "+" : "−") + (metric.pct ? Math.abs(Math.round(r.d * 100)) + " pts" : exactValue(Math.abs(r.d), false));
+          cls = r.d > 0 ? " up" : r.d < 0 ? " down" : "";
+        }
+        return '<a class="tr-row" href="' + esc(storeHref(r.sr.id)) + '/trends" onmouseenter="Pages.trendHi(this,' + r.si + ')" onmouseleave="Pages.trendHi(this,-1)" onfocus="Pages.trendHi(this,' + r.si + ')" onblur="Pages.trendHi(this,-1)">' +
+          '<span class="tr-key' + (r.sr.dash ? " dash" : "") + '" style="border-color:' + r.sr.color + '"></span>' +
+          '<span class="tr-name">' + esc(r.sr.name) + "</span>" +
+          '<span class="tr-v">' + esc(exactValue(r.v, metric.pct)) + "</span>" +
+          '<span class="tr-d' + cls + '">' + esc(dTxt) + "</span></a>";
+      }).join("") +
+      (partial ? "" : '<div class="tr-foot">Change vs the ' + esc(granWord(gran)) + " before</div>") +
+      "</aside>";
+  }
+  function trendHi(el, si) {
+    var wrap = el.closest ? el.closest(".trend-main") : null;
+    var lc = wrap ? wrap.querySelector(".lc") : null;
+    if (!lc) return;
+    var gs = lc.querySelectorAll(".lc-ser");
+    for (var i = 0; i < gs.length; i++) gs[i].classList.toggle("on", gs[i].getAttribute("data-si") === String(si));
+    lc.classList.toggle("hl", si >= 0);
   }
 
   /* Global trends: every store's history on one chart. */
   function trendsPage(range) {
     return guard(function () {
-      var c = C();
       var st = trendState();
       var metric = trendMetric(st.metric);
       var stores = trendStores();
@@ -2534,19 +2664,21 @@
       var seriesArr = [];
       entries.forEach(function (entry) {
         if (st.hidden[entry.store.id]) return;
-        var pts = c.trendSeries(entry.store.id, st.gran).map(function (row) { return trendPoint(row, metric); });
+        var pts = tSeries(entry.store.id, st.gran).map(function (row) { return trendPoint(row, metric); });
         seriesArr.push({ id: entry.store.id, name: entry.store.name, color: entry.color.css, dash: entry.color.dash, points: pts });
       });
+      var partial = trendPartial(st.gran, seriesArr.map(function (sr) { return sr.id; }));
       var sg = scopeGroup();
-      var head = pageHead("Trends", (sg ? sg.name + " \u00b7 " : "") + "Performance over time, independent of the timeframe picker");
+      var head = pageHead("Trends", (sg ? sg.name + " · " : "") + "Performance over time, independent of the timeframe picker");
       var chartHtml;
-      if (st.view === "grid") {
+      if (!seriesArr.length) {
+        chartHtml = '<div class="fig-card panel">' + emptyState("No stores selected", "Pick a set above, or open Choose stores.") + "</div>";
+      } else if (st.view === "grid") {
         /* small multiples: one chart per store on ONE shared scale, so a tall
            line means a big number, not a different axis */
         var ceiling = 0;
         seriesArr.forEach(function (sr) { sr.points.forEach(function (pt) { if (isNum(pt.v) && pt.v > ceiling) ceiling = pt.v; }); });
-        chartHtml = seriesArr.length
-          ? '<div class="trend-grid">' + seriesArr.map(function (sr) {
+        chartHtml = '<div class="trend-grid">' + seriesArr.map(function (sr) {
               var lastPt = null;
               for (var q = sr.points.length - 1; q >= 0; q--) if (isNum(sr.points[q].v)) { lastPt = sr.points[q]; break; }
               return '<div class="trend-cell panel">' +
@@ -2554,20 +2686,22 @@
                 '<a class="tc-name" href="' + esc(storeHref(sr.id)) + '/trends">' + esc(sr.name) + "</a>" +
                 (lastPt ? '<span class="tc-last" title="Latest ' + esc(granWord(st.gran)) + '">' + esc(exactValue(lastPt.v, metric.pct)) + "</span>" : "") +
                 "</div>" +
-                lineChart([sr], { pct: metric.pct, direct: false, compact: true, gran: st.gran, goal: trendGoal(metric), ceiling: ceiling, label: metric.label + " over time for " + sr.name }) +
+                lineChart([sr], { pct: metric.pct, direct: false, compact: true, gran: st.gran, goal: trendGoal(metric), ceiling: ceiling, partialLast: partial, label: metric.label + " over time for " + sr.name }) +
                 "</div>";
-            }).join("") + "</div>"
-          : '<div class="fig-card panel">' + emptyState("No stores selected", "Pick stores above or click Select all.") + "</div>";
+            }).join("") + "</div>";
       } else {
-        chartHtml = '<div class="fig-card panel">' +
-          lineChart(seriesArr, { pct: metric.pct, direct: seriesArr.length <= 4, gran: st.gran, goal: trendGoal(metric), label: metric.label + " over time by store" }) +
-          "</div>";
+        chartHtml = '<div class="trend-main panel">' +
+          '<div class="tm-chart"><div class="tm-title">' + esc(metric.label) + ' <span class="tm-sub">' +
+          (st.gran === "day" ? "by day" : st.gran === "month" ? "by month" : "by week") + "</span></div>" +
+          lineChart(seriesArr, { pct: metric.pct, direct: false, tall: true, gran: st.gran, goal: trendGoal(metric), partialLast: partial, label: metric.label + " over time by store" }) +
+          "</div>" + trendRank(seriesArr, metric, st.gran, partial) + "</div>";
       }
       return '<section class="page" id="page-trends">' + head +
         trendControls(st, { stores: entries }) +
         chartHtml +
-        '<p class="roster-note">A store\u2019s line starts on its first daily report. The one-block catch-up report a store sends when it joins mid-month is excluded \u2014 it cannot be placed on a single ' +
-        granWord(st.gran) + "." + (st.gran === "month" ? " The current month is month-to-date; year-over-year appears on this view once a second year of history is loaded." : "") + "</p>" +
+        '<p class="roster-note">' + (partial ? "The dotted end of each line is the " + granWord(st.gran) + " still in progress. " : "") +
+        "A store’s line starts on its first daily report. The one-block catch-up report a store sends when it joins mid-month is excluded — it cannot be placed on a single " +
+        granWord(st.gran) + "." + (st.gran === "month" ? " Year-over-year appears on this view once a second year of history is loaded." : "") + "</p>" +
         "</section>";
     });
   }
@@ -2577,17 +2711,14 @@
     var c = C();
     var st = trendState();
     var metric = trendMetric(st.metric);
-    var pts = [];
-    try {
-      pts = c.trendSeries(storeId, st.gran).map(function (row) { return trendPoint(row, metric); });
-    } catch (e) { pts = []; }
+    var pts = tSeries(storeId, st.gran).map(function (row) { return trendPoint(row, metric); });
     if (!pts.length) return "";
     return '<h2 class="section-title">Performance Over Time</h2>' +
       trendControls(st, null) +
       '<div class="fig-card panel">' +
       trendStats(pts, metric.pct, st.gran) +
       lineChart([{ id: storeId, name: storeName, color: "var(--viz1)", dash: "", points: pts }],
-        { pct: metric.pct, direct: false, gran: st.gran, goal: trendGoal(metric), label: metric.label + " over time for " + storeName }) +
+        { pct: metric.pct, direct: false, gran: st.gran, goal: trendGoal(metric), partialLast: trendPartial(st.gran, [storeId]), label: metric.label + " over time for " + storeName }) +
       "</div>";
   }
 
@@ -3012,6 +3143,8 @@
     toggleTrendStore: toggleTrendStore,
     trendShowAll: trendShowAll,
     trendShowTop: trendShowTop,
+    trendPickSet: trendPickSet,
+    trendHi: trendHi,
     setTrendView: setTrendView,
     setScope: setScope,
     chartMove: chartMove,
