@@ -1608,7 +1608,22 @@ tr.edit-row .user-form { border: 1px solid var(--line); border-radius: 16px; pad
 .repgoal-cell.own { font-weight: 700; }
 .repgoal-cell:hover, .repgoal-cell:focus { border-color: currentColor; outline: none; background: rgba(127,127,127,.08); }
 @media print { .repgoal-cell { border: 0; } }
-/* Cards in a row share one height: the buttons sit on the bottom edge and the
-   spare room goes above the divider, not under the buttons. */
-.store-card .store-card-stats { margin-bottom: 20px; }
-.store-card .store-card-actions { margin-top: auto; }
+/* Breathing room on the overview, and store cards that share a row height:
+   the buttons sit on the bottom edge and any spare height is spread between
+   the stat rows instead of pooling in one empty block. */
+.page.dash .dash-head { margin-bottom: 24px; }
+.page.dash .statsband { gap: 20px; margin-bottom: 44px; }
+.page.dash .sb-cell { padding: 22px 24px 20px; gap: 12px; }
+.page.dash .stores-bar { margin-bottom: 24px; }
+.page.dash .store-cards { gap: 26px; }
+.store-card { padding: 24px 24px 22px; }
+.store-card .status-row { margin-top: 18px; margin-bottom: 10px; }
+.store-card .store-card-stats {
+  flex: 1 1 auto;
+  align-content: space-evenly;
+  gap: 22px 18px;
+  margin-top: 18px;
+  margin-bottom: 22px;
+}
+.store-card .scs-l { margin-bottom: 5px; }
+.store-card .store-card-actions { margin-top: auto; padding-top: 18px; gap: 12px; }
