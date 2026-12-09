@@ -132,6 +132,10 @@ for RP `crpozo.github.io`.
 - Keep everything inside AWS (plus GitHub as the repo and Meta for WhatsApp elsewhere); no
   third-party hosting or services.
 - Never type credentials or MFA codes into sites; never add captcha solvers or 2FA bypasses.
+  One approved exception (Carlos Pozo, 2026-12-09, agreed with Scott McDonald, whose logins they
+  are): the crm-bots Tekion bot may sign in by itself with the stored Tekion credentials
+  (`scott-dash/tekion-<account>-credentials`) and the emailed login code it reads from the reports
+  Gmail (Tekion OTP mail only). Every unattended sign-in emails a notice; nothing else changes.
 - Never put real employee or customer data in the repo, in artifacts, or in chat.
 - Titles use one name, no "·" separators.
 
