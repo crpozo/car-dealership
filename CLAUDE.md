@@ -98,8 +98,11 @@ Python deps: openpyxl, PyMuPDF (fitz). JS has no dependencies and no bundler; a 
 - Tekion, Scott Robinson Honda (own login, secret `scott-dash/tekion-scott-robinson-session`): report
   "Internet Coaches - MTD KPIs" has no Site column and one row per source type x stock type, no Local
   Shift pass. `tekion_rollup` adds counts up to the source type and re-weights Engaged % by good leads;
-  New/Used hang under each lead type. Tekion sessions die about 34 hours after sign-in, so every
-  Tekion login still needs a person to sign in again until the session problem is solved.
+  New/Used hang under each lead type. Tekion sessions die about 34 hours after sign-in
+  (Precision: 30 days). Since 2026-12-10 the night run signs in by itself when a session is dead
+  (stored credentials + the emailed code read from the reports Gmail; tested on Precision from a
+  blank browser) and emails René a notice each time; a failed sign-in sends the usual export alert.
+  Tekion blocks non-US IPs ("default block"): laptop sign-ins need the VPN, the runner does not.
 - Momentum (Vinart Group, 4 Lehigh Valley stores) emails a "Salesperson Stats MTD" CSV daily from
   a per-store sender domain. The file never names the store, so `pull.py` saves attachments from
   those domains as `<msgid>-[<domain>] <name>` and `parse_momentum` maps the domain
