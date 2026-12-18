@@ -151,8 +151,7 @@ Robinson Honda added to the bot 2026-11-09; Precision Honda added 2026-11-12 (co
 Gmail the runner reads: `crm-bots/tekion_code.py` fetches it over SSM for whoever is signing in by hand
 (Carlos to confirm this use of the read-only access); Herson's x2 live on the Focus bot
 since 2026-11-05;
-the EC2 role still needs `secretsmanager:PutSecretValue` on `scott-dash/focus-session*` (inline policy
-`scott-dash-session-persist`) so the runner can persist the rotated Focus session; Momentum:
+Momentum:
 all four Lehigh Valley schedules send the identical report, each store must schedule its own
 all-salespeople report (and a lead-source KPI report); a dedicated Matador user for the bot (TEMP since 2026-11-24: the Matador password stopped working;
 its failure alert goes only to the `scott-dashboard-renewals` topic, René, via `ALERT_TOPIC` in
