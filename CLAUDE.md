@@ -15,7 +15,7 @@ Dealership KPI dashboard for Scott McDonald (The Internet Coaches). Owner: Carlo
 | Matador bot | separate repo `matador-bot` (Playwright), on the runner at `/opt/matador-bot` |
 | Focus + Tekion bots | private repo `crm-bots` (Playwright; René's laptop `D:\RENE\Mindfultech\crm-bots`), on the runner at `/opt/crm-bots`, CSVs in `/opt/scott-data/focus` and `/opt/scott-data/tekion`; see its README and `tekion/NOTES.md` |
 | Report data (private) | S3 `scott-dashboard-data-160184161302`: `data/meta.json`, `data/store/<id>.json`, `sources/<store>/<file>` |
-| Secrets | Secrets Manager `scott-dash/gcloud-adc` (Gmail), `scott-dash/matador-session`, `scott-dash/focus-session`, `scott-dash/focus-credentials` (the Focus bot signs in by itself when its session dies), `scott-dash/tekion-truck-ranch-session` |
+| Secrets | Secrets Manager `scott-dash/gcloud-adc` (Gmail), `scott-dash/matador-session`, `scott-dash/focus-session`, `scott-dash/focus-credentials` (the Focus bot signs in by itself when its session dies), `scott-dash/tekion-<account>-session` |
 | Alerts | SNS topic `scott-dashboard-alerts` (email) |
 
 Customer data never goes in the repo: `assets/data.js`, `pipeline/data.js` and `pipeline/data.json`
@@ -26,7 +26,8 @@ are gitignored (data.json was tracked until 2026-11-05; it is still in the publi
 
 - `scott-refresh.timer` 11:00 and 14:00: Gmail pull → ingest → publish. No Matador.
 - `scott-tekion.timer` 01:30: same plus the Tekion bot (`--tekion`), before Tekion sessions die at
-  midnight dealer time (01:59 Truck Ranch, 02:59 Scott Robinson, Ecuador time).
+  midnight dealer time (02:59 Scott Robinson, Ecuador time). Truck Ranch left 2026-12-18: bot
+  stopped, its files, sources and secrets deleted, stores still in `EXCLUDE_STORES`.
 - `scott-matador.timer` 02:00: same plus the Matador and Focus bots (`--matador`). Never run
   the bots in business hours: they sign in with the client's own accounts and log people out.
 
@@ -86,7 +87,7 @@ Python deps: openpyxl, PyMuPDF (fitz). JS has no dependencies and no bundler; a 
   `Focus <store> <report>[ <stock>] <begin> <end>.csv` with a `# key,value` header; `parse_focus_files`
   turns them into KPI (lead types Internet/Phone/Walk-In with New/Used under each; leads = Prospects
   Entered minus duplicates; no contact rate) and salesperson snapshots (calls = confirmed by telephony).
-- Tekion (Truck Ranch x5 on one login, read from "Main Site"; the Main Site row itself is their boat
+- Tekion (Truck Ranch x5 until 2026-12-18 on one login, read from "Main Site"; the Main Site row itself is their boat
   business and is skipped): the crm-bots bot sets the date range on the "Internet Coaches - Key KPIs
   MTD - Updated" aggregate report and uses its own CSV export (one row per site x source type), for
   month to date (day 1 .. yesterday) and the previous month, with and without Local Shift (Facebook
@@ -146,7 +147,7 @@ for RP `crpozo.github.io`.
 
 Waiting on Scott: fix the VinSolutions schedules for Lindsay Acura/Honda/Buick GMC and Lunde's
 (Date Range = Month to Date) and send one Oct 1–31 export each; daily "Previous Month" exports;
-Tekion: Truck Ranch x5 live on the bot since 2026-11-06 (still a client, confirmed that day); Scott
+Tekion: Truck Ranch x5 was on the bot 2026-11-06 .. 2026-12-18 (no longer a client); Scott
 Robinson Honda added to the bot 2026-11-09; Precision Honda added 2026-11-12 (code now by email, same report shape as Scott Robinson, secret `scott-dash/tekion-precision-session`). Tekion's 2FA code lands in the reports
 Gmail the runner reads: `crm-bots/tekion_code.py` fetches it over SSM for whoever is signing in by hand
 (Carlos to confirm this use of the read-only access); Herson's x2 live on the Focus bot
