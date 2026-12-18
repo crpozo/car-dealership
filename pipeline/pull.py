@@ -76,17 +76,18 @@ def credentials():
 
 def run(req):
     # Gmail caps "query cost units" per minute per user; a full-mailbox pull
-    # trips it. On 403/429 rate errors, back off and retry instead of dying.
+    # trips it. On 403/429 rate errors, and on Gmail's own transient 5xx
+    # ("backendError", 2026-12-18), back off and retry instead of dying.
     delay = 4
     while True:
         try:
             return req.execute()
         except HttpError as err:
-            if err.resp.status not in (403, 429) or b"ateLimit" not in err.content:
+            status = err.resp.status
+            rate = status in (403, 429) and b"ateLimit" in err.content
+            if not (rate or status >= 500) or delay > 120:
                 raise
-            if delay > 120:
-                raise
-            print("  rate limited — waiting %ds" % delay)
+            print("  %s — waiting %ds" % ("rate limited" if rate else "Gmail error %d" % status, delay))
             time.sleep(delay)
             delay *= 2
 
