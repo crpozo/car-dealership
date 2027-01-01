@@ -2165,7 +2165,7 @@
     { key: "sold", label: "Total Sold", pct: false },
     { key: "internetSold", label: "Internet Sold", pct: false },
     { key: "internetLeads", label: "Good Internet Leads", pct: false },
-    { key: "engagementPct", label: "Engagement %", pct: true, goal: engagementTarget, num: "contacted", den: "internetLeads", subLabel: "contacted" },
+    { key: "engagementPct", label: "Engagement %", pct: true, goal: engagementTarget, num: "contacted", den: "contactBase", subLabel: "contacted" },
     { key: "apptSetPct", label: "Appts Set %", pct: true, goal: apptTarget, num: "apptsSet", den: "apptBase", subLabel: "appts of contacted", subLabelKey: "apptBaseLabel" },
     { key: "closingPct", label: "Internet Closing %", pct: true, goal: closingTarget, num: "internetSold", den: "internetLeads", subLabel: "sold of leads" }
   ];

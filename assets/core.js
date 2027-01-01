@@ -517,7 +517,10 @@
       else apptsSet = 0;
     }
     var bag = { goodLeads: goodLeads, sold: sold, apptsShown: apptsShown, apptsSet: apptsSet };
-    if (contacted !== null) bag.contacted = contacted;
+    // contactBase = the leads of reports that DO carry a contact figure. Added up across
+    // stores it is the denominator of the combined Engagement %, so a store whose CRM
+    // reports no contacts (blank Engaged) does not drag the overall rate down.
+    if (contacted !== null) { bag.contacted = contacted; bag.contactBase = goodLeads; }
     return bag;
   }
 
@@ -548,7 +551,9 @@
     var apptsShown = cnt(bag.apptsShown);
     var contacted = numOrNull(bag.contacted);          // null = contact rate not reported
     var apptsSet = cnt(bag.apptsSet);
-    var contactPct = contacted === null ? null : rate(contacted, goodLeads);
+    var contactBase = contacted === null ? null
+      : (numOrNull(bag.contactBase) !== null ? bag.contactBase : goodLeads);
+    var contactPct = contacted === null ? null : rate(contacted, contactBase);
     var apptSetOfContactedPct = contacted === null ? null : rate(apptsSet, contacted);
     var apptSetPct = rate(apptsSet, goodLeads);
     var apptShownPct = rate(apptsShown, apptsSet);
@@ -559,6 +564,7 @@
       sold: sold,
       apptsShown: apptsShown,
       contacted: contacted,
+      contactBase: contactBase,           // leads behind `contacted` (excludes stores with no contact data)
       apptsSet: apptsSet,
       contactPct: contactPct,
       engagementPct: contactPct,          // alias — "Engagement %" in the UI
@@ -1394,7 +1400,7 @@
         var m = byLeadType[i].metrics;
         totalBag = addBags(totalBag, {
           goodLeads: m.goodLeads, sold: m.sold, apptsShown: m.apptsShown,
-          contacted: m.contacted, apptsSet: m.apptsSet
+          contacted: m.contacted, contactBase: m.contactBase, apptsSet: m.apptsSet
         });
       }
     }
@@ -1453,12 +1459,12 @@
         anyData = true;
         totalBag = addBags(totalBag, {
           goodLeads: sm.total.goodLeads, sold: sm.total.sold, apptsShown: sm.total.apptsShown,
-          contacted: sm.total.contacted, apptsSet: sm.total.apptsSet
+          contacted: sm.total.contacted, contactBase: sm.total.contactBase, apptsSet: sm.total.apptsSet
         });
         if (sm.internet.hasData) {
           internetBag = addBags(internetBag, {
             goodLeads: sm.internet.goodLeads, sold: sm.internet.sold, apptsShown: sm.internet.apptsShown,
-            contacted: sm.internet.contacted, apptsSet: sm.internet.apptsSet
+            contacted: sm.internet.contacted, contactBase: sm.internet.contactBase, apptsSet: sm.internet.apptsSet
           });
         }
       }
@@ -1910,7 +1916,10 @@
         mb.sold = (mb.sold || 0) + (mt.sold || 0);
         mb.internetLeads = (mb.internetLeads || 0) + (mn.goodLeads || 0);
         mb.internetSold = (mb.internetSold || 0) + (mn.sold || 0);
-        if (numOrNull(mn.contacted) !== null) mb.contacted = (mb.contacted || 0) + mn.contacted;
+        if (numOrNull(mn.contacted) !== null) {
+          mb.contacted = (mb.contacted || 0) + mn.contacted;
+          mb.contactBase = (mb.contactBase || 0) + (numOrNull(mn.contactBase) !== null ? mn.contactBase : (mn.goodLeads || 0));
+        }
         mb.apptsSet = (mb.apptsSet || 0) + (mn.apptsSet || 0);
         continue;
       }
@@ -1930,7 +1939,10 @@
         bag.sold = (bag.sold || 0) + (tot.sold || 0);
         bag.internetLeads = (bag.internetLeads || 0) + (net.goodLeads || 0);
         bag.internetSold = (bag.internetSold || 0) + (net.sold || 0);
-        if (numOrNull(net.contacted) !== null) bag.contacted = (bag.contacted || 0) + net.contacted;
+        if (numOrNull(net.contacted) !== null) {
+          bag.contacted = (bag.contacted || 0) + net.contacted;
+          bag.contactBase = (bag.contactBase || 0) + (numOrNull(net.contactBase) !== null ? net.contactBase : (net.goodLeads || 0));
+        }
         bag.apptsSet = (bag.apptsSet || 0) + (net.apptsSet || 0);
       }
     }
@@ -1944,8 +1956,9 @@
         sold: b.sold || 0,
         internetSold: b.internetSold || 0,
         contacted: numOrNull(b.contacted) !== null ? b.contacted : null,
+        contactBase: numOrNull(b.contacted) !== null ? (numOrNull(b.contactBase) !== null ? b.contactBase : (b.internetLeads || 0)) : null,
         apptsSet: b.apptsSet || 0,
-        engagementPct: numOrNull(b.contacted) !== null ? rate(b.contacted, b.internetLeads) : null,
+        engagementPct: numOrNull(b.contacted) !== null ? rate(b.contacted, numOrNull(b.contactBase) !== null ? b.contactBase : b.internetLeads) : null,
         // no contacts reported (Focus): appts set of internet leads instead, per Scott
         apptSetPct: numOrNull(b.contacted) !== null ? rate(b.apptsSet, b.contacted) : rate(b.apptsSet, b.internetLeads),
         apptBase: numOrNull(b.contacted) !== null ? b.contacted : (b.internetLeads || 0),
