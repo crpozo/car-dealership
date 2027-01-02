@@ -810,6 +810,12 @@
       try { scmp = c.compare(sm.total, prior.total); } catch (e) { scmp = null; }
       soldDelta = scmp ? deltaChip(scmp, "sold", periodLabels(range).prev) : "";
     }
+    var netSoldDelta = "";
+    if (prior && net && net.hasData !== false && prior.internet && prior.internet.hasData !== false) {
+      var ncmp = null;
+      try { ncmp = c.compare(net, prior.internet); } catch (e) { ncmp = null; }
+      netSoldDelta = ncmp ? deltaChip(ncmp, "sold", periodLabels(range).prev) : "";
+    }
 
     var sub = [s.crm].concat(s.tools || []).filter(Boolean).join(" · ");
     var rows = [
@@ -817,7 +823,7 @@
       { l: "Engaged", v: net ? pct(eng, noNet) : na(noNet), cls: colorFor(eng, engagementTarget()), t: "Engagement %" },
       { l: "Appts", v: net ? pct(ap, noNet) : na(noNet), cls: colorFor(ap, apptTarget()), t: apptRateLabel(net) },
       { l: "Closing", v: net ? pct(closing, noNet) : na(noNet), cls: colorFor(closing, closingTarget()), t: "Internet closing %" },
-      { l: "Inet Sold", v: net ? num(net.sold, noNet) : na(noNet), cls: "none", t: "Sold from internet leads" },
+      { l: "Inet Sold", v: net ? num(net.sold, noNet) + netSoldDelta : na(noNet), cls: "none", t: "Sold from internet leads" },
       { l: "Total Sold", v: num(sm.total ? sm.total.sold : null, "No store total row for " + rangeLabel(range)) + soldDelta, cls: "none", t: "Total sold, all lead sources" }
     ];
 
@@ -929,7 +935,8 @@
 
   /* One stat card with divided columns, like the reference's summary band.
      prior (same roll-up over the comparison range) adds a red/green delta light
-     on Solds — sold up vs the same days last month reads green, down reads red. */
+     on Internet Solds and Total Solds — sold up vs the same days last month reads
+     green, down reads red. */
   function statsBand(all, range, prior) {
     var c = C();
     var net = all.internet || null;
@@ -945,6 +952,12 @@
       soldDelta = cmp ? deltaChip(cmp, "sold", periodLabels(range).prev) : "";
     }
     var pNet = prior && prior.hasData ? prior.internet : null;
+    var netSoldDelta = "";
+    if (net && net.hasData !== false && pNet && pNet.hasData !== false) {
+      var ncmp = null;
+      try { ncmp = c.compare(net, pNet); } catch (e) { ncmp = null; }
+      netSoldDelta = ncmp ? deltaChip(ncmp, "sold", periodLabels(range).prev) : "";
+    }
     function goalWord(cls) {
       return cls === "good" ? "At goal \u2191" : cls === "warn" ? "Near goal \u2192" : cls === "bad" ? "Below goal \u2193" : "";
     }
@@ -963,7 +976,7 @@
       { v: net ? pct(ap, noNet) : na(noNet), l: "Appts Set of Contacted", goal: apptTarget(), cls: colorFor(ap, apptTarget()) },
       { v: net ? pct(closing, noNet) : na(noNet), l: "Internet Closing Rate", goal: closingTarget(), cls: colorFor(closing, closingTarget()), sub: closeDelta },
       { v: net ? num(net.sold, noNet) : na(noNet), l: "Internet Solds", cls: "none",
-        sub: '<span class="sb-sub">Internet leads only</span>' },
+        sub: (netSoldDelta ? netSoldDelta + " " : "") + '<span class="sb-sub">Internet leads only</span>' },
       { v: (total ? num(total.sold, "No totals") : na("No totals")), l: "Total Solds", cls: "none",
         sub: (soldDelta ? soldDelta + " " : "") + '<span class="sb-sub">All lead types</span>' }
     ];
@@ -2166,7 +2179,7 @@
     { key: "internetSold", label: "Internet Sold", pct: false },
     { key: "internetLeads", label: "Good Internet Leads", pct: false },
     { key: "engagementPct", label: "Engagement %", pct: true, goal: engagementTarget, num: "contacted", den: "contactBase", subLabel: "contacted" },
-    { key: "apptSetPct", label: "Appts Set %", pct: true, goal: apptTarget, num: "apptsSet", den: "apptBase", subLabel: "appts of contacted", subLabelKey: "apptBaseLabel" },
+    { key: "apptSetPct", label: "Appts Set %", pct: true, goal: apptTarget, num: "apptNum", den: "apptBase", subLabel: "appts of contacted", subLabelKey: "apptBaseLabel" },
     { key: "closingPct", label: "Internet Closing %", pct: true, goal: closingTarget, num: "internetSold", den: "internetLeads", subLabel: "sold of leads" }
   ];
   /* trendSeries row -> chart point; % metrics carry their counts for the tooltip */

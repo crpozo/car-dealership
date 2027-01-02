@@ -76,6 +76,10 @@ Python deps: openpyxl, PyMuPDF (fitz). JS has no dependencies and no bundler; a 
   deliveries post days late (the last-morning run undercounts).
 - `Internet Actual Contact %` is internet-only in VinSolutions; the store total row copies it.
   Contacted is rebased on internet good leads. `Appts set of contacted %` can exceed 100%.
+- Roll-ups across stores (overview, groups): stores whose CRM reports no contacts (Focus,
+  Momentum) are left out of both combined rates. Engagement % = contacted ÷ `contactBase`
+  and Appts set of contacted % = `contactAppts` ÷ contacted, where both count only the
+  stores that report contacts (Scott, 2027-01-01).
 - Card tile **Leads** = good internet leads; **Sold** = all lead types. DriveCentric's
   "Appts Created %" is a different ratio from our "Appts set of contacted %".
 - Pace = NETWORKDAYS Mon–Sat; monthly goals are prorated to the working days in the range.

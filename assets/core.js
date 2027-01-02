@@ -517,10 +517,12 @@
       else apptsSet = 0;
     }
     var bag = { goodLeads: goodLeads, sold: sold, apptsShown: apptsShown, apptsSet: apptsSet };
-    // contactBase = the leads of reports that DO carry a contact figure. Added up across
-    // stores it is the denominator of the combined Engagement %, so a store whose CRM
-    // reports no contacts (blank Engaged) does not drag the overall rate down.
-    if (contacted !== null) { bag.contacted = contacted; bag.contactBase = goodLeads; }
+    // contactBase / contactAppts = the leads and the appts set of reports that DO carry a
+    // contact figure. Added up across stores they are the denominator of the combined
+    // Engagement % and the numerator of the combined Appts set of contacted %, so a store
+    // whose CRM reports no contacts (blank Engaged) neither drags the overall engagement
+    // down nor adds its appointments on top of other stores' contacts.
+    if (contacted !== null) { bag.contacted = contacted; bag.contactBase = goodLeads; bag.contactAppts = apptsSet; }
     return bag;
   }
 
@@ -554,7 +556,9 @@
     var contactBase = contacted === null ? null
       : (numOrNull(bag.contactBase) !== null ? bag.contactBase : goodLeads);
     var contactPct = contacted === null ? null : rate(contacted, contactBase);
-    var apptSetOfContactedPct = contacted === null ? null : rate(apptsSet, contacted);
+    var contactAppts = contacted === null ? null
+      : (numOrNull(bag.contactAppts) !== null ? bag.contactAppts : apptsSet);
+    var apptSetOfContactedPct = contacted === null ? null : rate(contactAppts, contacted);
     var apptSetPct = rate(apptsSet, goodLeads);
     var apptShownPct = rate(apptsShown, apptsSet);
     var closingRate = rate(sold, goodLeads);
@@ -565,6 +569,7 @@
       apptsShown: apptsShown,
       contacted: contacted,
       contactBase: contactBase,           // leads behind `contacted` (excludes stores with no contact data)
+      contactAppts: contactAppts,         // appts set behind `contacted` (same exclusion)
       apptsSet: apptsSet,
       contactPct: contactPct,
       engagementPct: contactPct,          // alias — "Engagement %" in the UI
@@ -1400,7 +1405,7 @@
         var m = byLeadType[i].metrics;
         totalBag = addBags(totalBag, {
           goodLeads: m.goodLeads, sold: m.sold, apptsShown: m.apptsShown,
-          contacted: m.contacted, contactBase: m.contactBase, apptsSet: m.apptsSet
+          contacted: m.contacted, contactBase: m.contactBase, contactAppts: m.contactAppts, apptsSet: m.apptsSet
         });
       }
     }
@@ -1459,12 +1464,12 @@
         anyData = true;
         totalBag = addBags(totalBag, {
           goodLeads: sm.total.goodLeads, sold: sm.total.sold, apptsShown: sm.total.apptsShown,
-          contacted: sm.total.contacted, contactBase: sm.total.contactBase, apptsSet: sm.total.apptsSet
+          contacted: sm.total.contacted, contactBase: sm.total.contactBase, contactAppts: sm.total.contactAppts, apptsSet: sm.total.apptsSet
         });
         if (sm.internet.hasData) {
           internetBag = addBags(internetBag, {
             goodLeads: sm.internet.goodLeads, sold: sm.internet.sold, apptsShown: sm.internet.apptsShown,
-            contacted: sm.internet.contacted, contactBase: sm.internet.contactBase, apptsSet: sm.internet.apptsSet
+            contacted: sm.internet.contacted, contactBase: sm.internet.contactBase, contactAppts: sm.internet.contactAppts, apptsSet: sm.internet.apptsSet
           });
         }
       }
@@ -1888,7 +1893,7 @@
 
   /**
    * trendSeries(storeId, granularity 'day'|'week'|'month')
-   *   → [{date, internetLeads, sold, internetSold, contacted, apptsSet,
+   *   → [{date, internetLeads, sold, internetSold, contacted, apptsSet, apptNum,
    *       engagementPct, apptSetPct, closingPct}]
    *
    * Built from the daily KPI deltas. A delta covering more than one day (a store's
@@ -1919,6 +1924,7 @@
         if (numOrNull(mn.contacted) !== null) {
           mb.contacted = (mb.contacted || 0) + mn.contacted;
           mb.contactBase = (mb.contactBase || 0) + (numOrNull(mn.contactBase) !== null ? mn.contactBase : (mn.goodLeads || 0));
+          mb.contactAppts = (mb.contactAppts || 0) + (numOrNull(mn.contactAppts) !== null ? mn.contactAppts : (mn.apptsSet || 0));
         }
         mb.apptsSet = (mb.apptsSet || 0) + (mn.apptsSet || 0);
         continue;
@@ -1942,6 +1948,7 @@
         if (numOrNull(net.contacted) !== null) {
           bag.contacted = (bag.contacted || 0) + net.contacted;
           bag.contactBase = (bag.contactBase || 0) + (numOrNull(net.contactBase) !== null ? net.contactBase : (net.goodLeads || 0));
+          bag.contactAppts = (bag.contactAppts || 0) + (numOrNull(net.contactAppts) !== null ? net.contactAppts : (net.apptsSet || 0));
         }
         bag.apptsSet = (bag.apptsSet || 0) + (net.apptsSet || 0);
       }
@@ -1950,6 +1957,11 @@
     for (var k in buckets) {
       if (!Object.prototype.hasOwnProperty.call(buckets, k)) continue;
       var b = buckets[k];
+      // appts behind the rate: with contacts reported, only the appts of the stores that
+      // report contacts; with none (Focus), every appt over internet leads
+      var apptNum = numOrNull(b.contacted) !== null
+        ? (numOrNull(b.contactAppts) !== null ? b.contactAppts : (b.apptsSet || 0))
+        : (b.apptsSet || 0);
       out.push({
         date: k,
         internetLeads: b.internetLeads || 0,
@@ -1960,7 +1972,8 @@
         apptsSet: b.apptsSet || 0,
         engagementPct: numOrNull(b.contacted) !== null ? rate(b.contacted, numOrNull(b.contactBase) !== null ? b.contactBase : b.internetLeads) : null,
         // no contacts reported (Focus): appts set of internet leads instead, per Scott
-        apptSetPct: numOrNull(b.contacted) !== null ? rate(b.apptsSet, b.contacted) : rate(b.apptsSet, b.internetLeads),
+        apptNum: apptNum,
+        apptSetPct: numOrNull(b.contacted) !== null ? rate(apptNum, b.contacted) : rate(apptNum, b.internetLeads),
         apptBase: numOrNull(b.contacted) !== null ? b.contacted : (b.internetLeads || 0),
         apptBaseLabel: numOrNull(b.contacted) !== null ? "appts of contacted" : "appts of internet leads",
         closingPct: rate(b.internetSold, b.internetLeads)
